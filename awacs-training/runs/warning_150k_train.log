@@ -1,0 +1,10 @@
+config=configs/warning_d7.yaml hash=5f3211023c3dba33 policy=transformer steps=150000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/warning_150k
+[backend=torch] device=cpu dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch iter   1/18] steps=  8192 return= -1.904 win=0.01 eps=677 pi=0.0014 vf=0.2330 ent=3.055 1147 samples/s (7.1s)
+[torch iter   5/18] steps= 40960 return= -1.834 win=0.03 eps=633 pi=-0.0036 vf=0.0644 ent=3.022 1131 samples/s (36.2s)
+[torch iter  10/18] steps= 81920 return= -1.754 win=0.04 eps=633 pi=-0.0030 vf=0.0832 ent=2.897 1125 samples/s (72.8s)
+[torch iter  15/18] steps=122880 return= -1.719 win=0.03 eps=646 pi=-0.0046 vf=0.0677 ent=2.785 1013 samples/s (121.3s)
+[torch iter  18/18] steps=147456 return= -1.642 win=0.05 eps=603 pi=-0.0042 vf=0.0850 ent=2.668 995 samples/s (148.2s)
+done: {"iterations": 18, "steps_per_iter": 8192, "total_timesteps": 147456, "elapsed_sec": 148.24, "samples_per_sec": 994.7, "config_hash": "5f3211023c3dba33"}

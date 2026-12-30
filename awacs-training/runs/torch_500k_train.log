@@ -1,0 +1,19 @@
+config=configs/torch_fast.yaml hash=98a18575878a435d policy=transformer steps=500000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/torch_500k
+[backend=torch] device=cpu dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch iter   1/61] steps=  8192 return= -2.215 win=0.00 eps=511 pi=-0.0000 vf=0.2414 ent=2.551 1200 samples/s (6.8s)
+[torch iter   5/61] steps= 40960 return= -2.173 win=0.01 eps=511 pi=-0.0053 vf=0.0503 ent=2.537 1231 samples/s (33.3s)
+[torch iter  10/61] steps= 81920 return= -1.926 win=0.05 eps=493 pi=-0.0053 vf=0.0777 ent=2.268 987 samples/s (83.0s)
+[torch iter  15/61] steps=122880 return= -1.899 win=0.03 eps=499 pi=-0.0030 vf=0.0797 ent=2.138 1059 samples/s (116.1s)
+[torch iter  20/61] steps=163840 return= -1.790 win=0.06 eps=485 pi=-0.0037 vf=0.0955 ent=1.915 1068 samples/s (153.4s)
+[torch iter  25/61] steps=204800 return= -1.652 win=0.09 eps=479 pi=-0.0050 vf=0.1214 ent=1.696 1095 samples/s (187.0s)
+[torch iter  30/61] steps=245760 return= -1.577 win=0.11 eps=463 pi=-0.0038 vf=0.1240 ent=1.426 1098 samples/s (223.9s)
+[torch iter  35/61] steps=286720 return= -1.473 win=0.12 eps=485 pi=-0.0058 vf=0.1403 ent=1.218 1087 samples/s (263.8s)
+[torch iter  40/61] steps=327680 return= -1.481 win=0.13 eps=471 pi=-0.0055 vf=0.1461 ent=1.095 1115 samples/s (293.8s)
+[torch iter  45/61] steps=368640 return= -1.376 win=0.16 eps=475 pi=-0.0023 vf=0.1665 ent=0.997 1142 samples/s (322.7s)
+[torch iter  50/61] steps=409600 return= -1.496 win=0.12 eps=453 pi=-0.0046 vf=0.1489 ent=0.921 1160 samples/s (353.1s)
+[torch iter  55/61] steps=450560 return= -1.388 win=0.14 eps=476 pi=-0.0045 vf=0.1552 ent=0.847 1167 samples/s (386.0s)
+[torch iter  60/61] steps=491520 return= -1.436 win=0.12 eps=482 pi=-0.0056 vf=0.1517 ent=0.825 1176 samples/s (418.0s)
+[torch iter  61/61] steps=499712 return= -1.418 win=0.13 eps=479 pi=-0.0058 vf=0.1514 ent=0.762 1176 samples/s (425.0s)
+done: {"iterations": 61, "steps_per_iter": 8192, "total_timesteps": 499712, "elapsed_sec": 425.01, "samples_per_sec": 1175.8, "config_hash": "98a18575878a435d"}

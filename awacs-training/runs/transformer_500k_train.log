@@ -1,0 +1,6 @@
+config=/Users/admin/code/python/ai-commander/awacs-training/configs/default.yaml hash=a12d950ceaa5b341 policy=transformer steps=500000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/transformer_500k
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[iter   1/122] steps=  4096 return= -2.023 win=0.03 episodes=227 pi=0.0010 vf=0.1617 ent=2.453 (5.9s)
+[iter  10/122] steps= 40960 return= -2.118 win=0.01 episodes=214 pi=-0.0052 vf=0.0419 ent=2.400 (66.6s)
+[iter  20/122] steps= 81920 return= -2.054 win=0.04 episodes=225 pi=-0.0044 vf=0.0807 ent=2.814 (126.7s)

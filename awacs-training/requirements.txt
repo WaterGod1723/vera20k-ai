@@ -1,0 +1,6 @@
+numpy>=1.24
+torch>=2.0
+gymnasium>=0.29
+matplotlib>=3.7
+# 可选：pyyaml（缺失时使用内置 YAML 子集解析器）
+# pyyaml>=6.0

@@ -1,0 +1,41 @@
+[
+  {
+    "num_envs": 8,
+    "rollout_steps": 64,
+    "samples": 512,
+    "policy_infer_sec": 0.177,
+    "env_step_sec": 0.319,
+    "rollout_total_sec": 0.496,
+    "ppo_update_sec": 0.36,
+    "env_steps_per_sec": 1032.2,
+    "samples_per_sec_with_update": 598.1,
+    "policy_infer_ms_per_step": 2.77,
+    "env_step_ms_per_step": 4.98
+  },
+  {
+    "num_envs": 32,
+    "rollout_steps": 64,
+    "samples": 2048,
+    "policy_infer_sec": 0.368,
+    "env_step_sec": 1.158,
+    "rollout_total_sec": 1.527,
+    "ppo_update_sec": 1.297,
+    "env_steps_per_sec": 1341.4,
+    "samples_per_sec_with_update": 725.3,
+    "policy_infer_ms_per_step": 5.76,
+    "env_step_ms_per_step": 18.09
+  },
+  {
+    "num_envs": 64,
+    "rollout_steps": 64,
+    "samples": 4096,
+    "policy_infer_sec": 0.522,
+    "env_step_sec": 2.26,
+    "rollout_total_sec": 2.783,
+    "ppo_update_sec": 2.881,
+    "env_steps_per_sec": 1472.0,
+    "samples_per_sec_with_update": 723.2,
+    "policy_infer_ms_per_step": 8.15,
+    "env_step_ms_per_step": 35.32
+  }
+]

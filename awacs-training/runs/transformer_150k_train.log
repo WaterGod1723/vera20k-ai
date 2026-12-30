@@ -1,0 +1,20 @@
+config=/Users/admin/code/python/ai-commander/awacs-training/configs/default.yaml hash=bb981df04b3d4d54 policy=transformer steps=150000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/transformer_150k
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[iter   1/73] steps=  2048 return= -2.051 win=0.05 episodes=110 pi=-0.0012 vf=0.1680 ent=2.350 (3.3s)
+[iter   5/73] steps= 10240 return= -2.057 win=0.03 episodes=124 pi=-0.0011 vf=0.0818 ent=2.261 (15.6s)
+[iter  10/73] steps= 20480 return= -1.946 win=0.09 episodes=116 pi=-0.0050 vf=0.0942 ent=2.505 (32.3s)
+[iter  15/73] steps= 30720 return= -1.762 win=0.11 episodes=126 pi=-0.0021 vf=0.0944 ent=2.328 (47.7s)
+[iter  20/73] steps= 40960 return= -1.876 win=0.08 episodes=119 pi=0.0037 vf=0.0970 ent=2.037 (63.0s)
+[iter  25/73] steps= 51200 return= -1.823 win=0.06 episodes=115 pi=-0.0011 vf=0.0843 ent=1.527 (77.1s)
+[iter  30/73] steps= 61440 return= -1.700 win=0.11 episodes=114 pi=-0.0061 vf=0.1078 ent=1.988 (93.4s)
+[iter  35/73] steps= 71680 return= -1.743 win=0.13 episodes=114 pi=-0.0033 vf=0.1032 ent=1.783 (117.7s)
+[iter  40/73] steps= 81920 return= -1.863 win=0.05 episodes=114 pi=-0.0015 vf=0.0815 ent=2.058 (143.7s)
+[iter  45/73] steps= 92160 return= -1.394 win=0.20 episodes=118 pi=-0.0044 vf=0.1301 ent=1.290 (166.5s)
+[iter  50/73] steps=102400 return= -1.371 win=0.23 episodes=111 pi=-0.0037 vf=0.1637 ent=1.472 (188.9s)
+[iter  55/73] steps=112640 return= -1.141 win=0.24 episodes=120 pi=-0.0047 vf=0.1770 ent=1.167 (207.4s)
+[iter  60/73] steps=122880 return= -1.388 win=0.18 episodes=109 pi=-0.0010 vf=0.1003 ent=1.163 (231.2s)
+[iter  65/73] steps=133120 return= -1.289 win=0.15 episodes=115 pi=-0.0048 vf=0.1528 ent=1.058 (337.2s)
+[iter  70/73] steps=143360 return= -1.788 win=0.06 episodes=109 pi=-0.0027 vf=0.1117 ent=1.271 (386.3s)
+[iter  73/73] steps=149504 return= -1.436 win=0.14 episodes=119 pi=-0.0051 vf=0.0682 ent=1.175 (410.7s)
+done: {"iterations": 73, "steps_per_iter": 2048, "total_timesteps": 149504, "elapsed_sec": 410.74, "config_hash": "bb981df04b3d4d54"}

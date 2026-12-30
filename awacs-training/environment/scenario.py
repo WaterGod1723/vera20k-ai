@@ -1,0 +1,161 @@
+"""随机场景生成：固定场景预设 + 随机配置，支持种子复现。"""
+from __future__ import annotations
+
+import math
+from typing import Dict, List
+
+import numpy as np
+
+from .config import deep_get
+from .units import Team
+
+
+def _friendly_available(cfg: Dict) -> List[str]:
+    out = []
+    for name, item in deep_get(cfg, "unit_types", {}).items():
+        if "FRIENDLY" in item.get("allowed_teams", []):
+            out.append(name)
+    return sorted(out)
+
+
+def _enemy_available(cfg: Dict) -> List[str]:
+    out = []
+    for name, item in deep_get(cfg, "unit_types", {}).items():
+        if "ENEMY" in item.get("allowed_teams", []):
+            out.append(name)
+    return sorted(out)
+
+
+# 各预设的固定编制：(己方兵种列表, 敌方兵种列表)
+PRESETS: Dict[str, Dict] = {
+    "tank_vs_tank": {
+        "mission_type": 0,
+        "friendly": ["tank", "tank", "tank"],
+        "enemy": ["tank", "tank", "tank"],
+    },
+    "mixed_aa_vs_air": {
+        "mission_type": 1,
+        "friendly": ["tank", "tank", "anti_air", "anti_air", "infantry"],
+        "enemy": ["aircraft", "aircraft", "tank", "tank"],
+    },
+    "friendly_advantage": {
+        "mission_type": 2,
+        "friendly": ["tank", "tank", "anti_air", "infantry", "artillery"],
+        "enemy": ["tank", "tank", "infantry"],
+    },
+    "enemy_advantage": {
+        "mission_type": 2,
+        "friendly": ["tank", "tank", "anti_air"],
+        "enemy": ["tank", "tank", "tank", "tank", "aircraft", "aircraft"],
+    },
+    "multi_direction": {
+        "mission_type": 3,
+        "friendly": ["tank", "tank", "anti_air", "infantry", "artillery"],
+        "enemy": ["tank", "tank", "infantry", "tank", "infantry"],
+        "directions": 3,
+    },
+    "artillery_priority": {
+        "mission_type": 4,
+        "friendly": ["tank", "tank", "anti_air", "infantry"],
+        "enemy": ["artillery", "artillery", "tank", "tank", "aircraft"],
+    },
+    "after_losses": {
+        "mission_type": 5,
+        "friendly": ["tank", "anti_air", "infantry"],
+        "enemy": ["tank", "tank", "tank"],
+    },
+    # 镜像场景：双方兵种与数量完全一致，用于衡量初始位置/攻防优势
+    "mirror_tank": {
+        "mission_type": 7,
+        "friendly": ["tank", "tank", "tank", "tank"],
+        "enemy": ["tank", "tank", "tank", "tank"],
+    },
+    "mirror_mixed": {
+        "mission_type": 7,
+        "friendly": ["tank", "tank", "infantry", "artillery"],
+        "enemy": ["tank", "tank", "infantry", "artillery"],
+    },
+}
+
+
+def _random_force(cfg: Dict, rng: np.random.Generator, team: Team) -> List[str]:
+    lo, hi = deep_get(cfg, "scenario.friendly_range", [2, 8]) if team is Team.FRIENDLY else deep_get(cfg, "scenario.enemy_range", [2, 8])
+    count = int(rng.integers(int(lo), int(hi) + 1))
+    pool = _friendly_available(cfg) if team is Team.FRIENDLY else _enemy_available(cfg)
+    return [str(rng.choice(pool)) for _ in range(count)]
+
+
+def _sample_scales(cfg: Dict, rng: np.random.Generator) -> Dict[str, float]:
+    def uniform(key, default):
+        lo, hi = deep_get(cfg, key, default)
+        return float(rng.uniform(float(lo), float(hi)))
+
+    return {
+        "hp_scale": uniform("scenario.hp_scale_range", [1.0, 1.0]),
+        "speed_scale": uniform("scenario.speed_scale_range", [1.0, 1.0]),
+        "damage_scale": uniform("scenario.damage_scale_range", [1.0, 1.0]),
+    }
+
+
+def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
+    """生成一个场景。name 为 None 时按配置随机挑一个预设。"""
+    rng = np.random.default_rng(int(seed))
+    names = list(deep_get(cfg, "scenario.names", list(PRESETS.keys())))
+    if name is None:
+        name = str(rng.choice(names))
+    if name == "random":
+        preset = {
+            "mission_type": 6,
+            "friendly": _random_force(cfg, rng, Team.FRIENDLY),
+            "enemy": _random_force(cfg, rng, Team.ENEMY),
+        }
+    elif name in PRESETS:
+        preset = PRESETS[name]
+    else:
+        raise ValueError("未知场景: %s" % name)
+
+    center_x = float(deep_get(cfg, "command_area.center_x", 0.0))
+    center_y = float(deep_get(cfg, "command_area.center_y", 0.0))
+    friendly_spawn = deep_get(cfg, "scenario.friendly_spawn_radius", [6.0, 15.0])
+    enemy_dist = deep_get(cfg, "scenario.enemy_distance_range", [22.0, 28.0])
+
+    units = []
+    for unit_type in preset["friendly"]:
+        angle = float(rng.uniform(0.0, 2.0 * math.pi))
+        radius = float(rng.uniform(float(friendly_spawn[0]), float(friendly_spawn[1])))
+        units.append(
+            {
+                "team": Team.FRIENDLY,
+                "type": unit_type,
+                "x": center_x + radius * math.cos(angle),
+                "y": center_y + radius * math.sin(angle),
+                **_sample_scales(cfg, rng),
+            }
+        )
+
+    directions = int(preset.get("directions", 0))
+    base_angles = []
+    if directions > 0:
+        offset = float(rng.uniform(0.0, 2.0 * math.pi))
+        base_angles = [offset + 2.0 * math.pi * i / directions for i in range(directions)]
+    for idx, unit_type in enumerate(preset["enemy"]):
+        if base_angles:
+            angle = base_angles[idx % len(base_angles)] + float(rng.normal(0.0, 0.15))
+        else:
+            angle = float(rng.uniform(0.0, 2.0 * math.pi))
+        dist = float(rng.uniform(float(enemy_dist[0]), float(enemy_dist[1])))
+        units.append(
+            {
+                "team": Team.ENEMY,
+                "type": unit_type,
+                "x": center_x + dist * math.cos(angle),
+                "y": center_y + dist * math.sin(angle),
+                **_sample_scales(cfg, rng),
+            }
+        )
+
+    return {
+        "name": name,
+        "mission_type": int(preset.get("mission_type", 0)),
+        "units": units,
+    }

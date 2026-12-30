@@ -1,0 +1,10 @@
+config=configs/torch_large_mps.yaml hash=0373b5d95910e3c1 policy=transformer steps=150000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/torch_large_150k
+[backend=torch] device=mps dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch iter   1/18] steps=  8192 return= -1.774 win=0.00 eps=165 pi=0.0008 vf=0.1306 ent=3.520 195 samples/s (42.1s)
+[torch iter   5/18] steps= 40960 return= -1.766 win=0.00 eps=158 pi=-0.0079 vf=0.0395 ent=3.540 528 samples/s (77.6s)
+[torch iter  10/18] steps= 81920 return= -1.766 win=0.00 eps=103 pi=-0.0205 vf=0.0252 ent=3.599 675 samples/s (121.4s)
+[torch iter  15/18] steps=122880 return= -1.756 win=0.00 eps=49 pi=-0.0186 vf=0.0132 ent=3.425 754 samples/s (162.9s)
+[torch iter  18/18] steps=147456 return= -1.732 win=0.00 eps=45 pi=-0.0168 vf=0.0128 ent=3.230 788 samples/s (187.2s)
+done: {"iterations": 18, "steps_per_iter": 8192, "total_timesteps": 147456, "elapsed_sec": 187.25, "samples_per_sec": 787.5, "config_hash": "0373b5d95910e3c1"}

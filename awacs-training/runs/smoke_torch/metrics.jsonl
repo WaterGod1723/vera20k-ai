@@ -1,0 +1,2 @@
+{"iter": 1, "timesteps": 256, "mean_return": -2.1057554947005377, "win_rate": 0.0, "episodes": 18, "policy_loss": -0.008144157065544277, "value_loss": 0.38760586082935333, "entropy": 2.438867509365082, "elapsed_sec": 0.7, "samples_per_sec": 367.2}
+{"iter": 2, "timesteps": 512, "mean_return": -2.3484587318757, "win_rate": 0.0, "episodes": 17, "policy_loss": -0.006809060927480459, "value_loss": 0.11736457236111164, "entropy": 2.787257432937622, "elapsed_sec": 1.36, "samples_per_sec": 377.7}

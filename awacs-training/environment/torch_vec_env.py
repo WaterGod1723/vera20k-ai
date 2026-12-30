@@ -1,0 +1,923 @@
+"""PyTorch 向量化战场模拟器：以 (B, N) 张量同时推进多个独立战场。
+
+设计约束：
+- 规则与 CPU 模拟器（Battlefield / BattlefieldEnv）保持一致：周期决策（默认 2s）、
+  脚本敌人、目标分配校验、切换冷却、同时结算伤害、区域事件与胜负判定。
+- 单位槽位固定：0..F-1 为己方槽位（id 升序），F..F+E-1 为敌方槽位（id 升序），
+  padding 用 exists/alive mask 表示；不同战场可有不同单位数量。
+- 第一版只支持 MOBILE 单位（建筑/海军/导弹未启用）。
+- 逐 step 内推进固定 tick 数（decision_interval / dt）；到达周期性/战略性决策时刻返回，
+  事件触发决策在向量化后端默认关闭（配置 trigger_events 为空时与 CPU 完全对齐）。
+"""
+from __future__ import annotations
+
+import math
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+import torch
+
+from .config import deep_get, resolve_warning_radius
+from .observation import observation_dims, select_slots
+from .scenario import generate_scenario
+from .units import Domain, Team, parse_unit_types
+
+# 终止原因编码，与 env.py 的 terminal_reason 对应
+TERM_NONE = -1
+TERM_WIN = 0
+TERM_LOSE = 1
+TERM_BREAKTHROUGH = 2
+TERM_TIMEOUT = 3
+TERM_NAMES = {TERM_WIN: "win", TERM_LOSE: "lose", TERM_BREAKTHROUGH: "breakthrough", TERM_TIMEOUT: "timeout"}
+
+# float32 下与 float64 CPU 模拟器在射程边界上的数值容差：
+# 移动停止判定用更小的 MOVE_EPS（位置误差 ~1e-5），开火/状态判定用更大的 FIRE_EPS 覆盖浮点噪声，
+# 两者分离可避免"停在射程外一点却永远打不到目标"。
+MOVE_EPS = 1e-5
+FIRE_EPS = 2e-4
+
+
+class TorchBattlefieldEnv:
+    def __init__(
+        self,
+        cfg: Dict,
+        num_envs: int,
+        device: str = "cpu",
+        scenario_name: Optional[str] = None,
+        seed: int = 42,
+        dtype: str = "float32",
+    ):
+        self.cfg = cfg
+        self.B = int(num_envs)
+        self.device = torch.device(device)
+        self.dtype = torch.float64 if str(dtype).lower() in ("float64", "double") else torch.float32
+        if self.dtype == torch.float64:
+            self.move_eps, self.fire_eps, self.cd_zero_eps, self.switch_eps, self.timeout_eps = 1e-9, 1e-8, 1e-9, 1e-9, 1e-9
+        else:
+            self.move_eps, self.fire_eps, self.cd_zero_eps, self.switch_eps, self.timeout_eps = MOVE_EPS, FIRE_EPS, 1e-4, 1e-4, 1e-3
+        self.scenario_name = scenario_name
+        self.dims = observation_dims(cfg)
+        self.F = int(self.dims["max_friendly"])
+        self.E = int(self.dims["max_enemy"])
+        self.N = self.F + self.E
+
+        self.specs = parse_unit_types(cfg)
+        self.type_names = sorted(self.specs.keys())
+        self.type_to_idx = {name: i for i, name in enumerate(self.type_names)}
+        self.T = len(self.type_names)
+
+        # 固定物理/决策参数
+        self.dt = float(deep_get(cfg, "simulation.dt", 0.1))
+        self.max_time = float(deep_get(cfg, "simulation.max_time", 120.0))
+        self.decision_interval = float(deep_get(cfg, "decision.decision_interval", 2.0))
+        self.switch_cooldown = float(deep_get(cfg, "decision.switch_cooldown", 3.0))
+        self.upgrade_threshold = float(deep_get(cfg, "decision.upgrade_threshold", 1.5))
+        self.high_threat_threshold = float(deep_get(cfg, "decision.high_threat_event_threshold", 4.0))
+        self.enemy_advance = bool(deep_get(cfg, "simulation.enemy_advance", True))
+        self.friendly_return_to_defend = bool(deep_get(cfg, "simulation.friendly_return_to_defend", False))
+        self.center_x = float(deep_get(cfg, "command_area.center_x", 0.0))
+        self.center_y = float(deep_get(cfg, "command_area.center_y", 0.0))
+        self.radius = float(deep_get(cfg, "command_area.radius", 20.0))
+        self.defend_radius = float(deep_get(cfg, "command_area.defend_radius", 5.0))
+        self.warning_radius = resolve_warning_radius(cfg)
+        self.min_x = float(deep_get(cfg, "battlefield.min_x", -30.0))
+        self.max_x = float(deep_get(cfg, "battlefield.max_x", 30.0))
+        self.min_y = float(deep_get(cfg, "battlefield.min_y", -30.0))
+        self.max_y = float(deep_get(cfg, "battlefield.max_y", 30.0))
+        zone = str(deep_get(cfg, "command_area.target_zone", "inside")).lower()
+        if zone == "all":
+            self.target_radius = float("inf")
+        elif zone == "buffer":
+            self.target_radius = self.warning_radius + float(deep_get(cfg, "command_area.target_buffer", 8.0))
+        else:
+            self.target_radius = self.warning_radius
+
+        self.ps = float(deep_get(cfg, "simulation.pos_scale", 30.0))
+        self.ss = float(deep_get(cfg, "simulation.speed_scale", 3.0))
+        self.rs = float(deep_get(cfg, "simulation.range_scale", 10.0))
+        self.ds = float(deep_get(cfg, "simulation.damage_scale", 30.0))
+        self.ts = float(deep_get(cfg, "simulation.threat_scale", 5.0))
+
+        # 模板张量
+        self.tpl_threat = torch.tensor([self.specs[n].threat for n in self.type_names], dtype=self.dtype, device=self.device)
+        self.tpl_att_ground = torch.tensor(
+            [Domain.GROUND in self.specs[n].attackable_domains for n in self.type_names], dtype=torch.bool, device=self.device
+        )
+        self.tpl_att_air = torch.tensor(
+            [Domain.AIR in self.specs[n].attackable_domains for n in self.type_names], dtype=torch.bool, device=self.device
+        )
+        self.tpl_fire_on_move = torch.tensor(
+            [bool(self.specs[n].fire_on_move) for n in self.type_names], dtype=torch.bool, device=self.device
+        )
+
+        # 设备侧常量
+        self.slot_ids = torch.arange(self.N, device=self.device)
+        self.enemy_slot = self.slot_ids >= self.F  # (N,) bool
+        self.friendly_slot = ~self.enemy_slot
+        self.env_ids = torch.arange(self.B, device=self.device)
+        self.ticks_per_step = int(round(self.decision_interval / self.dt))
+
+        # 场景种子管理
+        self._seed_rng = np.random.default_rng(int(seed))
+        self._next_seed = int(seed) + 1
+        self.seeds = torch.zeros(self.B, dtype=torch.int64, device=self.device)
+        self.scenario_names: List[str] = ["?"] * self.B
+
+        # 战场状态张量（全部 device 侧）
+        z = lambda *shape: torch.zeros(self.B, *shape, dtype=self.dtype, device=self.device)
+        self.exists = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.type_idx = torch.zeros(self.B, self.N, dtype=torch.long, device=self.device)
+        self.x = z(self.N)
+        self.y = z(self.N)
+        self.hp = z(self.N)
+        self.max_hp = torch.ones(self.B, self.N, dtype=self.dtype, device=self.device)
+        self.speed = z(self.N)
+        self.attack_range = z(self.N)
+        self.damage = z(self.N)
+        self.attack_cooldown = torch.ones(self.B, self.N, dtype=self.dtype, device=self.device)
+        self.cd_remaining = z(self.N)
+        self.att_ground = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.att_air = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.domain_air = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.targetable = torch.ones(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.fire_on_move = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.assigned = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
+        self.current = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
+        self.switch_count = z(self.N)
+        self.last_switch_time = torch.full((self.B, self.N), -1.0, dtype=self.dtype, device=self.device)
+        self.area_state = torch.zeros(self.B, self.N, dtype=torch.long, device=self.device)  # 0 OUT,1 IN,2 LEFT
+        self.inside_since = torch.full((self.B, self.N), -1.0, dtype=self.dtype, device=self.device)
+        self.kills = z(self.N)
+        self.damage_dealt = z(self.N)
+        self.t = torch.zeros(self.B, dtype=self.dtype, device=self.device)
+        self.terminal_reason = torch.full((self.B,), TERM_NONE, dtype=torch.long, device=self.device)
+
+        # 观察槽位映射（用于动作解码）
+        self.f_map = torch.zeros(self.B, self.F, dtype=torch.long, device=self.device)
+        self.e_map = torch.zeros(self.B, self.E, dtype=torch.long, device=self.device)
+
+    # ------------------------------------------------------------------ 属性
+    @property
+    def alive(self) -> torch.Tensor:
+        return (self.hp > 0) & self.exists
+
+    def _dist_center(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        return torch.sqrt((x - self.center_x) ** 2 + (y - self.center_y) ** 2 + 1e-12)
+
+    def _zone_ok(self, units_alive: torch.Tensor, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+        if math.isinf(self.target_radius):
+            return torch.ones_like(units_alive, dtype=torch.bool)
+        d = self._dist_center(x, y)
+        return d <= self.target_radius + 1e-9
+
+    def _threat(self, hp: torch.Tensor, max_hp: torch.Tensor, type_idx: torch.Tensor) -> torch.Tensor:
+        base = self.tpl_threat[type_idx]
+        ratio = hp / max_hp.clamp(min=1e-9)
+        return base * (0.5 + 0.5 * ratio)
+
+    # ------------------------------------------------------------------ 重置
+    def _reset_envs(self, env_idx: torch.Tensor, seed_list: Sequence[int]) -> None:
+        K = int(env_idx.numel())
+        if K == 0:
+            return
+        exists = np.zeros((K, self.N), dtype=bool)
+        type_idx = np.zeros((K, self.N), dtype=np.int64)
+        npf = np.float64 if self.dtype == torch.float64 else np.float32
+        x = np.zeros((K, self.N), npf)
+        y = np.zeros((K, self.N), npf)
+        hp = np.zeros((K, self.N), npf)
+        max_hp = np.ones((K, self.N), npf)
+        speed = np.zeros((K, self.N), npf)
+        attack_range = np.zeros((K, self.N), npf)
+        damage = np.zeros((K, self.N), npf)
+        attack_cooldown = np.ones((K, self.N), npf)
+        att_ground = np.zeros((K, self.N), bool)
+        att_air = np.zeros((K, self.N), bool)
+        domain_air = np.zeros((K, self.N), bool)
+        area_state = np.zeros((K, self.N), np.int64)
+        inside_since = np.full((K, self.N), -1.0, npf)
+        fire_on_move = np.zeros((K, self.N), bool)
+
+        for r in range(K):
+            env_i = int(env_idx[r].item())
+            seed = int(seed_list[r])
+            scenario = generate_scenario(self.cfg, seed, self.scenario_name)
+            self.scenario_names[env_i] = scenario["name"]
+            friendly = [u for u in scenario["units"] if u["team"] is Team.FRIENDLY]
+            enemy = [u for u in scenario["units"] if u["team"] is Team.ENEMY]
+            if len(friendly) > self.F:
+                raise ValueError("己方单位数 %d 超过 max_friendly_slots=%d" % (len(friendly), self.F))
+            if len(enemy) > self.E:
+                raise ValueError("敌方单位数 %d 超过 max_enemy_slots=%d" % (len(enemy), self.E))
+
+            for j, item in enumerate(friendly):
+                slot = j
+                self._fill_unit_row(
+                    r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
+                    attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
+                )
+            for j, item in enumerate(enemy):
+                slot = self.F + j
+                self._fill_unit_row(
+                    r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
+                    attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
+                )
+
+        dev = self.device
+        to = lambda a, dtype: torch.as_tensor(a, dtype=dtype, device=dev)
+        idx = env_idx.to(dev)
+        self.exists[idx] = to(exists, torch.bool)
+        self.type_idx[idx] = to(type_idx, torch.long)
+        self.x[idx] = to(x, self.dtype)
+        self.y[idx] = to(y, self.dtype)
+        self.hp[idx] = to(hp, self.dtype)
+        self.max_hp[idx] = to(max_hp, self.dtype)
+        self.speed[idx] = to(speed, self.dtype)
+        self.attack_range[idx] = to(attack_range, self.dtype)
+        self.damage[idx] = to(damage, self.dtype)
+        self.attack_cooldown[idx] = to(attack_cooldown, self.dtype)
+        self.cd_remaining[idx] = 0.0
+        self.att_ground[idx] = to(att_ground, torch.bool)
+        self.att_air[idx] = to(att_air, torch.bool)
+        self.domain_air[idx] = to(domain_air, torch.bool)
+        self.fire_on_move[idx] = to(fire_on_move, torch.bool)
+        self.targetable[idx] = True
+        self.assigned[idx] = -1
+        self.current[idx] = -1
+        self.switch_count[idx] = 0.0
+        self.last_switch_time[idx] = -1.0
+        self.area_state[idx] = to(area_state, torch.long)
+        self.inside_since[idx] = to(inside_since, self.dtype)
+        self.kills[idx] = 0.0
+        self.damage_dealt[idx] = 0.0
+        self.t[idx] = 0.0
+        self.terminal_reason[idx] = TERM_NONE
+        self.seeds[idx] = torch.as_tensor(seed_list, dtype=torch.int64, device=dev)
+
+    def _fill_unit_row(self, r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
+                       attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move):
+        spec = self.specs[item["type"]]
+        ti = self.type_to_idx[item["type"]]
+        exists[r, slot] = True
+        type_idx[r, slot] = ti
+        x[r, slot] = item["x"]
+        y[r, slot] = item["y"]
+        mhp = spec.max_hp * float(item.get("hp_scale", 1.0))
+        max_hp[r, slot] = mhp
+        hp[r, slot] = mhp
+        speed[r, slot] = spec.speed * float(item.get("speed_scale", 1.0)) if spec.category.value == "MOBILE" else 0.0
+        attack_range[r, slot] = spec.attack_range
+        damage[r, slot] = spec.damage * float(item.get("damage_scale", 1.0))
+        attack_cooldown[r, slot] = spec.attack_cooldown
+        att_ground[r, slot] = Domain.GROUND in spec.attackable_domains
+        att_air[r, slot] = Domain.AIR in spec.attackable_domains
+        domain_air[r, slot] = spec.domain is Domain.AIR
+        fire_on_move[r, slot] = bool(spec.fire_on_move)
+        inside = self._inside_np(item["x"], item["y"])
+        area_state[r, slot] = 1 if inside else 0
+        inside_since[r, slot] = 0.0 if inside else -1.0
+
+    def _inside_np(self, x: float, y: float) -> bool:
+        return ((x - self.center_x) ** 2 + (y - self.center_y) ** 2) ** 0.5 <= self.warning_radius + 1e-9
+
+    def reset(self, seeds: Optional[Sequence[int]] = None) -> Dict[str, torch.Tensor]:
+        if seeds is None:
+            seeds = [int(self._seed_rng.integers(0, 2**31 - 1)) for _ in range(self.B)]
+        self._reset_envs(self.env_ids, seeds)
+        # CPU 环境在 reset 时让敌方脚本立即选一次目标
+        self._script_enemy(torch.ones(self.B, dtype=torch.bool, device=self.device))
+        obs, _ = self._observe()
+        self._last_obs = obs
+        return obs
+
+    # ------------------------------------------------------------------ 观察
+    def _observe(self):
+        dev = self.device
+        B, F, E, N, T = self.B, self.F, self.E, self.N, self.T
+        alive = self.alive  # (B,N)
+        friendly_alive = alive & self.friendly_slot
+        enemy_alive = alive & self.enemy_slot
+
+        # ---- 己方槽位：按 unit slot 升序（即 id 升序）压缩 ----
+        f_cnt = friendly_alive.sum(dim=1)  # (B,)
+        f_rank = friendly_alive.long().cumsum(dim=1) - 1  # 有效位 rank 0..k-1
+        # 用额外一列 F 收纳无效槽，避免覆盖 rank=0
+        f_dest = torch.where(friendly_alive, f_rank, torch.full_like(f_rank, F))
+        f_map_ext = torch.zeros(B, F + 1, dtype=torch.long, device=dev)
+        f_map_ext.scatter_(1, f_dest, self.slot_ids.unsqueeze(0).expand(B, N))
+        f_map = f_map_ext[:, :F]
+        f_mask = torch.arange(F, device=dev).unsqueeze(0) < f_cnt.unsqueeze(1)
+
+        # ---- 敌方槽位：存活且 targetable，按 (威胁降序, slot 升序) 取前 E，再按 slot 升序 ----
+        threat = self._threat(self.hp, self.max_hp, self.type_idx)  # (B,N)
+        enemy_sel = enemy_alive & self.targetable
+        # 升序 key = -threat（有效），无效置 +inf；slot 本身升序，稳定排序保证同分按 slot 升序
+        key = torch.where(enemy_sel, -threat, torch.full_like(threat, float("inf")))
+        order = torch.sort(key, dim=1, stable=True).indices  # (B,N)
+        e_cnt = enemy_sel.sum(dim=1).clamp(max=E)  # (B,)
+        cand = order[:, :E]  # (B,E) 前 E 个（有效优先）
+        valid_pos = torch.arange(E, device=dev).unsqueeze(0) < e_cnt.unsqueeze(1)
+        padded = torch.where(valid_pos, cand, torch.full_like(cand, N))
+        sorted_ids = torch.sort(padded, dim=1).values  # 按 slot 升序，N（空位）排最后
+        e_map = sorted_ids.clamp(max=N - 1)
+        e_mask = sorted_ids < N
+
+        # 威胁分数矩阵（用于观察特征，取原值）
+        x = self.x
+        y = self.y
+        hp_ratio = self.hp / self.max_hp.clamp(min=1e-9)
+        inside = self._dist_center(x, y) <= self.warning_radius + 1e-9
+        # 状态（仅己方需要）
+        has_target = self.current >= 0
+        tgt_clamped = self.current.clamp(min=0)
+        tx = torch.gather(x, 1, tgt_clamped)
+        ty = torch.gather(y, 1, tgt_clamped)
+        dist_tgt = torch.sqrt((x - tx) ** 2 + (y - ty) ** 2 + 1e-12)
+        moving = has_target & (dist_tgt > self.attack_range + self.fire_eps) & (self.speed > 0)
+        attacking = has_target & (dist_tgt <= self.attack_range + self.fire_eps)
+        # 敌方无目标推进也算 MOVING（仅影响其自身观察，不用于己方特征）
+        enemy_adv = self.enemy_slot.unsqueeze(0) & (~has_target) & (self.speed > 0) & self.enemy_advance
+        moving = moving | enemy_adv
+
+        switch_cd = max(1e-9, self.switch_cooldown)
+        sw_ratio = torch.where(
+            self.last_switch_time <= 0.0,
+            torch.ones_like(self.last_switch_time),
+            ((self.t.unsqueeze(1) - self.last_switch_time) / switch_cd).clamp(0.0, 1.0),
+        )
+
+        # ---- 特征组装：己方 ----
+        Df = self.dims["friendly_dim"]
+        De = self.dims["enemy_dim"]
+        f_raw = torch.zeros(B, N, Df, dtype=self.dtype, device=dev)
+        base_f = torch.stack(
+            [
+                x / self.ps,
+                y / self.ps,
+                hp_ratio,
+                self.speed / self.ss,
+                self.attack_range / self.rs,
+                self.damage / self.ds,
+                self.cd_remaining / self.attack_cooldown.clamp(min=1e-9),
+                inside.float(),
+                has_target.float(),
+                sw_ratio,
+                moving.float(),
+                attacking.float(),
+            ],
+            dim=-1,
+        )  # (B,N,12)
+        onehot = torch.nn.functional.one_hot(self.type_idx, num_classes=T).float()  # (B,N,T)
+        f_raw = torch.cat([base_f, onehot], dim=-1)  # (B,N,Df)
+
+        f_feat = torch.zeros(B, F + 1, Df, dtype=self.dtype, device=dev)
+        rank_idx = f_dest.unsqueeze(-1).expand(B, N, Df)
+        f_feat.scatter_(1, rank_idx, f_raw)
+        f_feat = f_feat[:, :F]
+
+        # ---- 特征组装：敌方 ----
+        is_structure = torch.zeros(B, N, dtype=self.dtype, device=dev)
+        base_e = torch.stack(
+            [
+                x / self.ps,
+                y / self.ps,
+                hp_ratio,
+                self.speed / self.ss,
+                self.attack_range / self.rs,
+                self.damage / self.ds,
+                threat / self.ts,
+                is_structure,
+                inside.float(),
+            ],
+            dim=-1,
+        )  # (B,N,9)
+        e_raw = torch.cat([base_e, onehot], dim=-1)  # (B,N,De)
+
+        e_gather = torch.gather(e_raw, 1, e_map.unsqueeze(-1).expand(B, E, De))
+        e_feat = torch.where(e_mask.unsqueeze(-1), e_gather, torch.zeros_like(e_gather))
+
+        n_friendly_alive = f_cnt.float()
+        n_enemy_all = (enemy_alive & self.targetable).sum(dim=1).float()
+        high_present = (
+            (enemy_alive & (threat >= self.high_threat_threshold)).any(dim=1).float()
+        )
+        zone_flag = 0.0 if math.isinf(self.target_radius) else 1.0
+        g_feat = torch.stack(
+            [
+                self.t / self.max_time,
+                torch.full_like(self.t, self.warning_radius / self.ps),
+                torch.full_like(self.t, self.defend_radius / self.ps),
+                torch.ones_like(self.t),
+                n_friendly_alive / float(F),
+                (n_enemy_all / float(E)).clamp(max=1.0),
+                high_present,
+                torch.full_like(self.t, zone_flag),
+            ],
+            dim=-1,
+        )
+
+        # ---- 动作掩码 ----
+        action_mask = self._build_action_mask(f_map, f_mask, e_map, e_mask, alive, threat)
+
+        self.f_map = f_map
+        self.e_map = e_map
+        obs = {
+            "friendly": f_feat[:, :F],
+            "friendly_mask": f_mask,
+            "enemy": e_feat,
+            "enemy_mask": e_mask,
+            "global": g_feat,
+            "action_mask": action_mask,
+        }
+        return obs, {"f_map": f_map, "e_map": e_map}
+
+    def _build_action_mask(self, f_map, f_mask, e_map, e_mask, alive, threat):
+        """(B, F, E+1) 合法动作掩码，与 CPU 的 build_action_mask / target_legal 对齐。"""
+        dev = self.device
+        B, F, E, N = self.B, self.F, self.E, self.N
+
+        # attacker 单位槽（无效行为 0，后续被 f_mask 屏蔽）
+        uf = f_map  # (B,F)
+        attacker_alive = torch.gather(alive, 1, uf) & f_mask
+        # attacker 当前分配/执行
+        asg = torch.gather(self.assigned, 1, uf)  # (B,F) unit slot or -1
+        cur = torch.gather(self.current, 1, uf)
+        last_sw = torch.gather(self.last_switch_time, 1, uf)
+        sw_ratio_ok = (self.t.unsqueeze(1) - last_sw) >= self.switch_cooldown - self.switch_eps
+        cooldown_active = (asg >= 0) & (~sw_ratio_ok) & (last_sw > 0.0)
+
+        # attacker 能否攻击 ground / air
+        att_ground = torch.gather(self.att_ground, 1, uf)
+        att_air = torch.gather(self.att_air, 1, uf)
+
+        # 目标单位槽（无效列为 0，用列 mask 屏蔽）
+        ue = e_map  # (B,E)
+        tgt_alive = torch.gather(alive, 1, ue) & e_mask
+        tgt_targetable = torch.gather(self.targetable, 1, ue)
+        tgt_air = torch.gather(self.domain_air, 1, ue)
+        tgt_x = torch.gather(self.x, 1, ue)
+        tgt_y = torch.gather(self.y, 1, ue)
+        tgt_zone = self._zone_ok(tgt_alive, tgt_x, tgt_y)
+        # 目标阵营必须与被攻击者相反：己方槽位固定为 friendly，敌人槽位固定为 enemy
+        domain_ok = torch.where(tgt_air.unsqueeze(1), att_air.unsqueeze(2), att_ground.unsqueeze(2))
+        base = attacker_alive.unsqueeze(2) & tgt_alive.unsqueeze(1) & tgt_targetable.unsqueeze(1) & tgt_zone.unsqueeze(1) & domain_ok
+
+        # 切换冷却：assigned != target 且冷却中且不满足例外
+        same_as_assigned = asg.unsqueeze(2) == ue.unsqueeze(1)
+        # 当前目标是否仍合法（不含切换检查）
+        cur_clamped = cur.clamp(min=0)
+        cur_alive = torch.gather(alive, 1, cur_clamped) & (cur >= 0)
+        cur_targetable = torch.gather(self.targetable, 1, cur_clamped)
+        cur_air = torch.gather(self.domain_air, 1, cur_clamped)
+        cur_x = torch.gather(self.x, 1, cur_clamped)
+        cur_y = torch.gather(self.y, 1, cur_clamped)
+        cur_zone = self._zone_ok(cur_alive, cur_x, cur_y)
+        cur_domain_ok = torch.where(cur_air, att_air, att_ground)
+        cur_valid = cur_alive & cur_targetable & cur_zone & cur_domain_ok
+
+        # 例外：新目标威胁 >= 当前威胁 * upgrade_threshold
+        tgt_threat = torch.gather(threat, 1, ue)  # (B,E)
+        cur_threat = torch.gather(threat, 1, cur_clamped)  # (B,F)
+        upgrade_ok = tgt_threat.unsqueeze(1) >= cur_threat.unsqueeze(2) * self.upgrade_threshold - 1e-9
+
+        switch_blocked = cooldown_active.unsqueeze(2) & (~same_as_assigned) & (~cur_valid.unsqueeze(2)) & (~upgrade_ok) | (
+            cooldown_active.unsqueeze(2) & (~same_as_assigned) & cur_valid.unsqueeze(2) & (~upgrade_ok)
+        )
+        # 合并：只要 cooldown_active 且不是同一目标且无例外（cur_valid 时仍需 upgrade）
+        switch_blocked = cooldown_active.unsqueeze(2) & (~same_as_assigned) & (~(upgrade_ok | (~cur_valid.unsqueeze(2))))
+
+        legal_pairs = base & (~switch_blocked)
+        mask = torch.zeros(B, F, E + 1, dtype=torch.bool, device=dev)
+        mask[:, :, 0] = attacker_alive
+        mask[:, :, 1:] = legal_pairs
+        return mask
+
+    # ------------------------------------------------------------------ 命令应用
+    def _apply_assignments(self, unit_positions_slot: torch.Tensor, target_slots: torch.Tensor, is_friendly: bool, active: torch.Tensor):
+        """把 (B,K) 槽位 → 目标 unit slot（-1 清空）写入分配字段，返回 (switched, cleared, changed) 掩码。"""
+        # unit_positions_slot: (B,K) unit slot index
+        # 有效性由调用方保证（目标已合法）；这里负责更新与切换统计
+        t_exp = self.t.unsqueeze(1).expand_as(target_slots)
+        prev = torch.gather(self.assigned, 1, unit_positions_slot)
+        switched = (prev >= 0) & (target_slots >= 0) & (prev != target_slots)
+        cleared = (prev >= 0) & (target_slots < 0)
+        changed = prev != target_slots
+        self.assigned.scatter_(1, unit_positions_slot, target_slots)
+        self.current.scatter_(1, unit_positions_slot, target_slots)
+        if is_friendly:
+            pass
+        sc_old = torch.gather(self.switch_count, 1, unit_positions_slot)
+        sc_new = sc_old + switched.float()
+        self.switch_count.scatter_(1, unit_positions_slot, sc_new)
+        lst_old = torch.gather(self.last_switch_time, 1, unit_positions_slot)
+        self.last_switch_time.scatter_(1, unit_positions_slot, torch.where(changed, t_exp, lst_old))
+        return switched, cleared, changed
+
+    def _script_enemy(self, active: torch.Tensor):
+        """脚本敌人：每个敌方进攻单位攻击最近的合法己方单位（与 CPU 脚本策略一致）。"""
+        B, F, E, N = self.B, self.F, self.E, self.N
+        alive = self.alive
+        enemy_attacker = alive & self.enemy_slot & active.unsqueeze(1)
+        # 可攻击的敌方单位（有 attackable_domains）
+        enemy_attacker = enemy_attacker & (self.att_ground | self.att_air)
+        # 候选 friendly：alive & targetable & zone
+        friendly_alive = alive & self.friendly_slot
+        zone_ok = self._zone_ok(friendly_alive, self.x, self.y) & self.targetable
+        cand = friendly_alive & zone_ok  # (B,N) 仅 friendly 槽位有效
+
+        # 距离矩阵 (B, E, N) 对敌方攻击者 vs 友好单位
+        ex = self.x[:, self.F : self.F + E].unsqueeze(-1)  # (B,E,1)
+        ey = self.y[:, self.F : self.F + E].unsqueeze(-1)
+        fx = self.x.unsqueeze(1)  # (B,1,N)
+        fy = self.y.unsqueeze(1)
+        dist = torch.sqrt((ex - fx) ** 2 + (ey - fy) ** 2 + 1e-12)
+        # 每个敌人对不同目标的域/区域合法性
+        e_att_ground = self.att_ground[:, self.F : self.F + E].unsqueeze(-1)
+        e_att_air = self.att_air[:, self.F : self.F + E].unsqueeze(-1)
+        tgt_air = self.domain_air.unsqueeze(1)
+        domain_ok = torch.where(tgt_air, e_att_air, e_att_ground)
+        valid = cum = cand.unsqueeze(1) & domain_ok & (torch.arange(N, device=self.device).unsqueeze(0).unsqueeze(0) < F)
+        # 任何候选？
+        cost = torch.where(valid, dist, torch.full_like(dist, 1e9))
+        min_cost, idx = cost.min(dim=2)  # (B,E)
+        has_cand = min_cost < 1e8
+        target_slot = torch.where(has_cand, idx, torch.full_like(idx, -1))  # (B,E) unit slot (friendly slots)
+
+        # 检查切换冷却（与 target_legal 一致）：非法则保留旧目标
+        unit_slots = self.slot_ids[self.F : self.F + E].unsqueeze(0).expand(B, E)  # (B,E)
+        prev = torch.gather(self.assigned, 1, unit_slots)
+        last_sw = torch.gather(self.last_switch_time, 1, unit_slots)
+        cd_active = (prev >= 0) & (last_sw >= 0.0) & ((self.t.unsqueeze(1) - last_sw) < self.switch_cooldown - self.switch_eps)
+        # 例外：当前目标已不合法，或新目标威胁 >= 当前威胁*upgrade
+        cur_valid = self._target_ok_at_units(prev, alive)
+        threat = self._threat(self.hp, self.max_hp, self.type_idx)
+        cur_safe = prev.clamp(min=0)
+        new_threat = torch.gather(threat, 1, target_slot.clamp(min=0))
+        cur_threat = torch.gather(threat, 1, cur_safe)
+        upgrade_ok = new_threat >= cur_threat * self.upgrade_threshold - 1e-9
+        can_switch = (~cd_active) | (~cur_valid) | upgrade_ok
+        apply_mask = enemy_attacker[:, self.F : self.F + E] & has_cand & can_switch | (
+            enemy_attacker[:, self.F : self.F + E] & (~has_cand) & (prev != -1)
+        ) | (enemy_attacker[:, self.F : self.F + E] & has_cand & (~can_switch) & (prev == target_slot))
+        # 简化：只有目标为空或可切换或目标不变才更新
+        final_target = torch.where(apply_mask, target_slot, prev)
+        # 只对存活的敌方攻击者应用
+        mask_active = enemy_attacker[:, self.F : self.F + E]
+        # 用 where 保留无效行
+        final_target = torch.where(mask_active, final_target, prev)
+        # 逐行应用（B*E 行，唯一 index）
+        rows = self.env_ids.unsqueeze(1).expand(B, E)[mask_active]
+        slots = unit_slots[mask_active]
+        tgt = final_target[mask_active]
+        if rows.numel() == 0:
+            return
+        prev_sel = prev[mask_active]
+        switched = (prev_sel >= 0) & (tgt >= 0) & (prev_sel != tgt)
+        changed = prev_sel != tgt
+        self.assigned[rows, slots] = tgt
+        self.current[rows, slots] = tgt
+        self.switch_count[rows, slots] = self.switch_count[rows, slots] + switched.float()
+        self.last_switch_time[rows, slots] = torch.where(
+            changed, self.t[rows], self.last_switch_time[rows, slots]
+        )
+
+    def _target_ok_at_units(self, target_unit_slots: torch.Tensor, alive: torch.Tensor) -> torch.Tensor:
+        """检查目标 unit slot 是否可达（alive + targetable + zone + domain 由调用方另行判断）。"""
+        ts = target_unit_slots.clamp(min=0)
+        ok = torch.gather(alive, 1, ts) & (target_unit_slots >= 0)
+        ok = ok & torch.gather(self.targetable, 1, ts)
+        ok = ok & self._zone_ok(ok, torch.gather(self.x, 1, ts), torch.gather(self.y, 1, ts))
+        return ok
+
+    def step(self, actions: torch.Tensor):
+        """actions: (B, F) long，目标索引 0=不分配，1..E=当前观察的敌方槽位。"""
+        dev = self.device
+        actions = actions.to(dev).long()
+        B, F, E, N = self.B, self.F, self.E, self.N
+        alive = self.alive
+        obs = self._last_obs
+        action_mask = obs["action_mask"]  # 当前步的掩码
+        f_mask = obs["friendly_mask"]
+        f_map, e_map = self.f_map, self.e_map
+
+        # ---------- 1) 解码 + 校验 AI 命令 ----------
+        a_idx = actions.clamp(min=0, max=E)
+        row_valid = f_mask  # (B,F)
+        chosen_legal = torch.gather(action_mask, 2, a_idx.unsqueeze(-1)).squeeze(-1)  # (B,F)
+        rejected = row_valid & (~chosen_legal)
+        # 目标 unit slot
+        e_cols = (a_idx - 1).clamp(min=0)
+        target_unit_slot = torch.gather(e_map, 1, e_cols)
+        target_unit_slot = torch.where(a_idx == 0, torch.full_like(target_unit_slot, -1), target_unit_slot)
+        # 只接受合法行；非法命令保持原样
+        accept = row_valid & chosen_legal
+        unit_slots = f_map  # (B,F) friendly unit slots
+        prev = torch.gather(self.assigned, 1, unit_slots)
+        tgt = torch.where(accept, target_unit_slot, prev)
+        switched = accept & (prev >= 0) & (tgt >= 0) & (prev != tgt)
+        changed = prev != tgt
+        # 只写入有效行，避免 padding 行重复索引覆盖 slot 0
+        rows = self.env_ids.unsqueeze(1).expand(B, F)[row_valid]
+        cols = unit_slots[row_valid]
+        tgt_v = tgt[row_valid]
+        prev_v = prev[row_valid]
+        sw_v = switched[row_valid] & (tgt_v != prev_v) | switched[row_valid]
+        ch_v = (tgt_v != prev_v) & (tgt_v != prev[row_valid])  # changed 掩码（按有效行）
+        changed_mask = torch.zeros(B, F, dtype=torch.bool, device=dev)
+        changed_mask[row_valid] = (tgt_v != prev_v) & (tgt_v != prev[row_valid])
+        # 重新计算：有效行的 changed = accept & (prev != tgt)
+        changed_flat = (changed & row_valid)[row_valid]
+        self.assigned[rows, cols] = tgt_v
+        self.current[rows, cols] = tgt_v
+        if rows.numel() > 0:
+            self.switch_count[rows, cols] = self.switch_count[rows, cols] + (switched & row_valid)[row_valid].float()
+            lst_old = self.last_switch_time[rows, cols]
+            self.last_switch_time[rows, cols] = torch.where(
+                changed_flat, self.t[rows], lst_old
+            )
+
+        # 命令类奖励/统计
+        rw = deep_get(self.cfg, "reward", {}) or {}
+        r_switch_pen = float(rw.get("switch_penalty", -0.5))
+        r_inv = float(rw.get("invalid_command", -1.0))
+        r_inv_switch = float(rw.get("invalid_switch", -1.0))
+        r_time = float(rw.get("time_penalty_per_second", -0.02))
+        r_enemy_kill = float(rw.get("enemy_kill", 10.0))
+        r_ht_bonus = float(rw.get("high_threat_kill_bonus", 5.0))
+        r_friendly_loss = float(rw.get("friendly_loss", -10.0))
+        r_break = float(rw.get("breakthrough", -20.0))
+        r_defend_fail = float(rw.get("defend_fail", -30.0))
+        r_win = float(rw.get("win_bonus", 20.0))
+        r_lose = float(rw.get("lose_penalty", -20.0))
+        use_norm = bool(rw.get("normalize", True))
+        norm_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
+
+        reward = r_switch_pen * switched.float().sum(dim=1)
+        reward = reward + r_inv * rejected.float().sum(dim=1)
+        # 非法切换计数（策略采样一般不会触发，保留统计口径）
+        invalid_sw = rejected & (a_idx > 0)
+        reward = reward + (r_inv_switch - r_inv) * invalid_sw.float().sum(dim=1)
+
+        # ---------- 2) 推进 ticks 直到下一个周期决策或全部终止 ----------
+        active = torch.ones(self.B, dtype=torch.bool, device=dev)  # 本 step 内尚未终止
+        done_now = torch.zeros(self.B, dtype=torch.bool, device=dev)
+        reason_final = torch.full((self.B,), TERM_NONE, dtype=torch.long, device=dev)
+        breakthrough_happened = torch.zeros(self.B, dtype=torch.bool, device=dev)
+
+        # 固定推进 ticks_per_step 个 tick（不逐 tick 检查 active.any()，避免 GPU 每个 tick 同步一次）
+        for _tick in range(self.ticks_per_step):
+            tick_reward, tick_break, tick_done, tick_reason = self._tick(active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time)
+            reward = reward + tick_reward
+            breakthrough_happened |= tick_break
+            done_now |= tick_done
+            reason_final = torch.where(tick_done, tick_reason, reason_final)
+            active = active & (~tick_done)
+
+        # ---------- 3) 回合终止：终局奖励 + 自动重置 ----------
+        term_bonus = torch.zeros(self.B, dtype=self.dtype, device=dev)
+        term_bonus = torch.where(done_now & (reason_final == TERM_WIN), torch.full_like(term_bonus, r_win), term_bonus)
+        term_bonus = torch.where(done_now & (reason_final == TERM_LOSE), torch.full_like(term_bonus, r_lose), term_bonus)
+        term_bonus = torch.where(done_now & (reason_final == TERM_BREAKTHROUGH), torch.full_like(term_bonus, r_defend_fail), term_bonus)
+        reward = reward + term_bonus
+
+        # 未终止的环境：在本 step 末尾（t = 决策时刻）让敌方脚本重新选目标
+        self._script_enemy(active)
+        # 已终止环境：记录结果后重置（与 CPU VecEnv 自动 reset 一致）
+        done_envs = torch.nonzero(done_now, as_tuple=False).flatten()
+        done_reasons = reason_final[done_envs].clone()
+        if done_envs.numel() > 0:
+            new_seeds = [int(self._seed_rng.integers(0, 2**31 - 1)) for _ in range(int(done_envs.numel()))]
+            self._reset_envs(done_envs, new_seeds)
+            self._script_enemy(torch.zeros(self.B, dtype=torch.bool, device=dev).scatter_(0, done_envs, True))
+
+        if use_norm:
+            reward = reward / norm_scale
+
+        obs, _ = self._observe()
+        self._last_obs = obs
+        info = {
+            "done_reason": torch.where(done_now, reason_final, torch.full_like(reason_final, TERM_NONE)),
+            "won": done_now & (reason_final == TERM_WIN),
+            "done_envs": done_envs,
+            "breakthrough": breakthrough_happened,
+        }
+        return obs, reward, done_now, info
+
+    # ------------------------------------------------------------------ 单 tick
+    def _tick(self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time):
+        dev = self.device
+        B, F, E, N = self.B, self.F, self.E, self.N
+        act = active
+        act2 = act.unsqueeze(1)  # (B,1)
+        alive = self.alive
+        enemy_slot = self.enemy_slot.unsqueeze(0)
+
+        # 1) 时间推进
+        self.t = self.t + self.dt * act.float()
+
+        # 2) 冷却推进（float32 误差内归零）
+        cd_new = (self.cd_remaining - self.dt).clamp(min=0.0)
+        cd_new = torch.where(cd_new < self.cd_zero_eps, torch.zeros_like(cd_new), cd_new)
+        self.cd_remaining = torch.where(alive & act2, cd_new, self.cd_remaining)
+
+        # 3) 目标有效性检查
+        thr = self._threat(self.hp, self.max_hp, self.type_idx)
+        cur = self.current
+        cur_clamped = cur.clamp(min=0)
+        tgt_alive = torch.gather(alive, 1, cur_clamped)
+        tgt_targetable = torch.gather(self.targetable, 1, cur_clamped)
+        tgt_air = torch.gather(self.domain_air, 1, cur_clamped)
+        att_ok = torch.where(tgt_air, self.att_air, self.att_ground)
+        tgt_zone = self._zone_ok(tgt_alive, torch.gather(self.x, 1, cur_clamped), torch.gather(self.y, 1, cur_clamped))
+        # 敌方/己方阵营：current 指向的单位必须在另一阵营（friendly slot 只能指向 enemy slot，反之）
+        same_team = self.enemy_slot.unsqueeze(0) == enemy_slot  # (B,N) => 当前单位与目标是否同阵营需按目标槽判断
+        # 由于槽位固定：己方单位 slot<F 只能打 enemy slot（>=F），敌方反之
+        cur_is_enemy_slot = cur_clamped >= F
+        # 己方攻击者（slot<F）只能打敌方槽位（>=F），敌方反之
+        cur_team_ok = (cur_is_enemy_slot != enemy_slot) | (cur < 0)
+        valid_cur = (cur < 0) | (tgt_alive & tgt_targetable & att_ok & tgt_zone & cur_team_ok)
+        clear_mask = alive & act2 & (cur >= 0) & (~valid_cur)
+        self.assigned = torch.where(clear_mask, torch.full_like(self.assigned, -1), self.assigned)
+        self.current = torch.where(clear_mask, torch.full_like(self.current, -1), self.current)
+
+        # 4) 移动阶段
+        has_target = self.current >= 0
+        cur2 = self.current.clamp(min=0)
+        tx = torch.gather(self.x, 1, cur2)
+        ty = torch.gather(self.y, 1, cur2)
+        dx = tx - self.x
+        dy = ty - self.y
+        dist_t = torch.sqrt(dx * dx + dy * dy + 1e-12)
+        can_move = alive & act2 & (self.speed > 0)
+        # 4a) 追击目标
+        want_t = has_target & (dist_t > self.attack_range + self.move_eps)
+        step_t = torch.minimum(self.speed * self.dt, (dist_t - self.attack_range).clamp(min=0.0))
+        dir_x = dx / dist_t
+        dir_y = dy / dist_t
+        # 4b) 敌方无目标自动推进
+        cdx = self.center_x - self.x
+        cdy = self.center_y - self.y
+        dist_c = torch.sqrt(cdx * cdx + cdy * cdy + 1e-12)
+        is_enemy_unit = enemy_slot.expand(B, N)
+        want_adv = (~has_target) & is_enemy_unit & self.enemy_advance & (self.speed > 0)
+        step_a = torch.minimum(self.speed * self.dt, dist_c)
+        dirx_a = cdx / dist_c
+        diry_a = cdy / dist_c
+
+        move_t = can_move & want_t
+        move_a = can_move & want_adv
+
+        # 4c) 飞/边打边撤：fire_on_move 且在射程内、位于防御圈外 → 向中心退到防御圈
+        friendly_w = (~enemy_slot).expand(B, N)
+        in_range_t = has_target & (~want_t)
+        outside_def = dist_c > self.defend_radius + 1e-9
+        want_fallback = can_move & friendly_w & outside_def & (
+            (in_range_t & self.fire_on_move)
+            | ((~has_target) & self.friendly_return_to_defend)
+        )
+        stop_radius = torch.full_like(dist_c, self.defend_radius)
+        step_fb = torch.minimum(self.speed * self.dt, (dist_c - stop_radius).clamp(min=0.0))
+        dirx_fb = cdx / dist_c
+        diry_fb = cdy / dist_c
+        move_fb = can_move & want_fallback
+
+        nx = torch.where(
+            move_t,
+            self.x + dir_x * step_t,
+            torch.where(move_a, self.x + dirx_a * step_a, torch.where(move_fb, self.x + dirx_fb * step_fb, self.x)),
+        )
+        ny = torch.where(
+            move_t,
+            self.y + dir_y * step_t,
+            torch.where(move_a, self.y + diry_a * step_a, torch.where(move_fb, self.y + diry_fb * step_fb, self.y)),
+        )
+        nx = nx.clamp(min=self.min_x, max=self.max_x)
+        ny = ny.clamp(min=self.min_y, max=self.max_y)
+        moved = (move_t | move_a | move_fb) & act2
+        self.x = torch.where(moved, nx, self.x)
+        self.y = torch.where(moved, ny, self.y)
+
+        # 5) 开火（移动后重新计算距离）
+        cur3 = self.current.clamp(min=0)
+        tx2 = torch.gather(self.x, 1, cur3)
+        ty2 = torch.gather(self.y, 1, cur3)
+        dist_fire = torch.sqrt((self.x - tx2) ** 2 + (self.y - ty2) ** 2 + 1e-12)
+        fire = (
+            alive & act2 & (self.current >= 0) & (self.cd_remaining <= self.cd_zero_eps)
+            & (dist_fire <= self.attack_range + self.fire_eps)
+            & (self.fire_on_move | (~moved))
+        )
+        # 同时结算伤害（按 attacker slot 顺序：己方槽在前=id 升序，敌方在后）
+        A = torch.zeros(B, N, N, dtype=self.dtype, device=dev)
+        fire_dmg = torch.where(fire, self.damage, torch.zeros_like(self.damage))
+        A.scatter_(2, cur3.unsqueeze(-1), fire_dmg.unsqueeze(-1))
+        # 只保留 active 环境本 tick 的伤害
+        A = torch.where(act2.unsqueeze(-1), A, torch.zeros_like(A))
+        hp_before = self.hp
+        cum = A.cumsum(dim=1)
+        excl = cum - A
+        room = (hp_before.unsqueeze(1) - excl).clamp(min=0.0)
+        dealt = torch.minimum(A, room)  # (B,N_att,N_tgt)
+        total = dealt.sum(dim=1)  # (B,N)
+        hp_after = (hp_before - total).clamp(min=0.0)
+        # 死亡与击杀归属
+        died = (hp_before > 0) & (hp_after <= 0) & act2
+        dealt_pos = dealt > 1e-9
+        # 每个目标的最后一击者（最大 attacker index）
+        has_hit = dealt_pos.any(dim=1)  # (B,N)
+        killer_idx = (dealt_pos.float() * torch.arange(1, N + 1, device=dev, dtype=self.dtype).unsqueeze(0).unsqueeze(-1)).max(dim=1).values.long() - 1
+        killer_idx = killer_idx.clamp(min=0)
+        kills_add = torch.zeros(B, N, dtype=self.dtype, device=dev)
+        kill_cols = died & has_hit
+        kills_add.scatter_add_(1, killer_idx, kill_cols.to(self.dtype))
+        self.kills = self.kills + kills_add
+        dmg_dealt_add = dealt.sum(dim=2)
+        self.damage_dealt = self.damage_dealt + dmg_dealt_add
+        self.hp = torch.where(act2, hp_after, self.hp)
+        self.cd_remaining = torch.where(fire, self.attack_cooldown, self.cd_remaining)
+        # 死亡清理
+        self.assigned = torch.where(died, torch.full_like(self.assigned, -1), self.assigned)
+        self.current = torch.where(died, torch.full_like(self.current, -1), self.current)
+
+        # 死亡奖励：threat 采用 hp=0 后的值（与 CPU 一致）
+        thr_after = self._threat(self.hp, self.max_hp, self.type_idx)
+        enemy_w = enemy_slot.expand(B, N)
+        died_enemy = died & enemy_w
+        died_friendly = died & (~enemy_w)
+        high_kill = died_enemy & (thr_after >= self.high_threat_threshold)
+        tick_reward = r_enemy_kill * died_enemy.float().sum(dim=1)
+        tick_reward = tick_reward + r_ht_bonus * high_kill.float().sum(dim=1)
+        tick_reward = tick_reward + r_friendly_loss * died_friendly.float().sum(dim=1)
+        tick_reward = tick_reward + r_time * self.dt * act.float()
+
+        # 6) 区域归属与事件
+        alive2 = self.alive
+        dist_c2 = self._dist_center(self.x, self.y)
+        inside = dist_c2 <= self.warning_radius + 1e-9
+        prev_state = self.area_state
+        new_state = torch.where(
+            inside,
+            torch.ones_like(prev_state),
+            torch.where(prev_state == 1, torch.full_like(prev_state, 2), prev_state),
+        )
+        self.area_state = torch.where(act2, new_state, self.area_state)
+        became_in = inside & (prev_state != 1)
+        left = (~inside) & (prev_state == 1)
+        inside_since_new = torch.where(
+            inside & became_in,
+            self.t.unsqueeze(1).expand_as(self.inside_since),
+            torch.where(left, torch.full_like(self.inside_since, -1.0), self.inside_since),
+        )
+        self.inside_since = torch.where(alive2 & act2, inside_since_new, self.inside_since)
+
+        # 突破（敌方进入防守区）
+        in_defend = alive2 & enemy_w & act2 & (dist_c2 <= self.defend_radius + 1e-9)
+        breakthrough = in_defend.any(dim=1)
+        tick_reward = tick_reward + r_break * breakthrough.float()
+
+        # 7) 终止判定（优先级 win > lose > breakthrough > timeout）
+        alive_enemy_any = (alive2 & enemy_w).any(dim=1)
+        alive_friendly_any = (alive2 & (~enemy_w)).any(dim=1)
+        is_win = act & (~alive_enemy_any)
+        is_lose = act & (~is_win) & (~alive_friendly_any)
+        is_break = act & (~is_win) & (~is_lose) & breakthrough
+        is_timeout = act & (~is_win) & (~is_lose) & (~is_break) & (self.t >= self.max_time - self.timeout_eps)
+        done = is_win | is_lose | is_break | is_timeout
+        reason = torch.full((B,), TERM_NONE, dtype=torch.long, device=dev)
+        reason = torch.where(is_win, torch.full_like(reason, TERM_WIN), reason)
+        reason = torch.where(is_lose, torch.full_like(reason, TERM_LOSE), reason)
+        reason = torch.where(is_break, torch.full_like(reason, TERM_BREAKTHROUGH), reason)
+        reason = torch.where(is_timeout, torch.full_like(reason, TERM_TIMEOUT), reason)
+        return tick_reward, breakthrough, done, reason
+
+    # ------------------------------------------------------------------ 快照（用于正确性对照）
+    def export_snapshot(self, env_i: int) -> Dict:
+        """导出第 env_i 个环境的单位快照（按 unit slot 排序），便于与 CPU 模拟器逐一比对。"""
+        out = {}
+        for slot in range(self.N):
+            if not bool(self.exists[env_i, slot]):
+                continue
+            team = Team.ENEMY if slot >= self.F else Team.FRIENDLY
+            uid = (int(self.seeds[env_i]) * 0)  # placeholder, ids assigned by position below
+            out[slot] = {
+                "team": team.value,
+                "type": self.type_names[int(self.type_idx[env_i, slot])],
+                "x": float(self.x[env_i, slot]),
+                "y": float(self.y[env_i, slot]),
+                "hp": float(self.hp[env_i, slot]),
+                "max_hp": float(self.max_hp[env_i, slot]),
+                "speed": float(self.speed[env_i, slot]),
+                "cd": float(self.cd_remaining[env_i, slot]),
+                "attack_cd": float(self.attack_cooldown[env_i, slot]),
+                "attack_range": float(self.attack_range[env_i, slot]),
+                "damage": float(self.damage[env_i, slot]),
+                "assigned": int(self.assigned[env_i, slot]),
+                "current": int(self.current[env_i, slot]),
+                "switch_count": float(self.switch_count[env_i, slot]),
+                "last_switch_time": float(self.last_switch_time[env_i, slot]),
+                "area_state": int(self.area_state[env_i, slot]),
+                "kills": float(self.kills[env_i, slot]),
+                "damage_dealt": float(self.damage_dealt[env_i, slot]),
+                "alive": bool(self.alive[env_i, slot]),
+            }
+        return out

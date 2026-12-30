@@ -1,0 +1,119 @@
+# AWACS 预警指挥 AI 训练模拟环境
+
+轻量级、与红警 20K 解耦的二维战场模拟器：AI 只输出「哪个己方单位攻击哪个敌方单位」的目标分配命令，移动、射程、冷却、伤害、死亡全部由模拟器执行。策略用 PPO 训练（自定义实现，支持多攻击者 × 多目标 + 合法动作掩码）。
+
+## 快速开始
+
+```bash
+cd awacs-training
+pip install -r requirements.txt      # numpy / torch / gymnasium / matplotlib（PyYAML 可选）
+
+# 单元测试
+python3 -m unittest discover -s tests -v
+
+# 训练（默认 Transformer 策略；可选 --device cuda / mps / auto）
+python3 train.py --config configs/default.yaml --steps 150000 --out runs/transformer_150k
+python3 train.py --steps 150000 --device cuda --out runs/transformer_cuda
+
+# 评估（训练后的策略 vs 随机基线）
+python3 evaluate.py --model runs/transformer_150k/model.pt --episodes 5 --out runs/transformer_150k/eval.json \
+    --visualize runs/transformer_150k/battlefield.png
+python3 evaluate.py --episodes 5            # 不传 --model 即随机基线
+
+# Web 对局回放（单文件 HTML，可播放/拖时间轴；--model 传空字符串用随机策略）
+python3 evaluation/make_replay.py --config configs/warning_real_500k.yaml \
+    --model runs/warning_real_2m/model.pt --scenario mirror_mixed --seed 1000 \
+    --out runs/replay_mirror_mixed_1000.html
+```
+
+训练产物在 `--out` 目录：`model.pt`、`metrics.jsonl`（每次迭代的 return/胜率/损失）、`summary.json`、`config.yaml` 快照。从已有权重继续训练用 `--init-model runs/xxx/model.pt`（只加载网络参数，优化器状态与步数不恢复，学习率按本次步数重新退火）。
+
+## 目录
+
+```text
+awacs-training/
+├── environment/
+│   ├── config.py        # 配置加载（PyYAML 可选，自带回退解析器）+ config_hash
+│   ├── units.py         # 枚举、Unit 数据结构、兵种模板、威胁分
+│   ├── battlefield.py   # 战场状态、命令应用、tick 推进与事件
+│   ├── combat.py        # 距离/攻击资格/开火/同时伤害结算
+│   ├── movement.py      # 直线移动模型（同时移动、边界裁剪）
+│   ├── observation.py   # 固定槽位观察、mask、威胁排序截断
+│   ├── action.py        # 目标分配合法性、动作掩码、解码、脚本敌人策略
+│   ├── scenario.py      # 随机场景生成（固定预设 + random）
+│   └── env.py           # Gymnasium 环境（决策步 = 推进到下次决策时刻）
+├── ai/
+│   ├── policy.py        # Entity Transformer 策略 + MLP 基线 + 掩码采样
+│   ├── reward.py        # 可配置奖励函数
+│   └── trainer.py       # PPO 训练器（GAE、clip、多 epoch、日志/保存）
+├── scheduler/
+│   └── decision_scheduler.py  # 周期/事件/战略决策与事件合并
+├── evaluation/
+│   ├── benchmark.py     # 固定种子评估指标、随机基线
+│   ├── visualize.py     # 二维战场快照 PNG
+│   ├── make_replay.py    # 对局回放数据 + 单文件 Web 可视化
+│   ├── advantage_test.py # 目标区域口径的攻防优势对照
+│   └── perf_baseline.py / perf_vectorized.py  # 性能基准
+├── adapters/
+│   └── vera20k.py       # GameAdapter 接口 + 模拟适配器 + 真实接入占位
+├── configs/default.yaml
+├── configs/torch_fast.yaml        # torch 向量化 150k 快速验证（原口径 D5）
+├── configs/warning_d7.yaml        # 预警圈口径 W24/D7，防御单位在防御圈内
+├── configs/warning_d7_500k.yaml   # 同上，500k 步
+├── configs/warning_real_500k.yaml # 预警圈 + 移动射击/回防等更真实机动规则，500k 步
+├── tests/
+├── train.py
+├── evaluate.py
+├── requirements.txt
+└── README.md
+```
+
+## 设计要点
+
+- **观察空间**（`environment/observation.py`）：固定槽位 `max_friendly=12`、`max_enemy=12`。己方按 `id` 升序不截断（场景超限报错）；敌方按 `(威胁分降序, id 升序)` 截取前 12 个后按 `id` 排序入槽；被截断敌人不可分配。己方特征 12 维 + 5 兵种 one-hot，敌方特征 9 维 + 5 兵种 one-hot，全局特征 8 维（时间、区域/防区半径、数量比、高威胁存在、区域限制开关等）。
+- **动作空间**：`MultiDiscrete([max_enemy+1] * max_friendly)`，每个己方槽位选 `0=不分配` 或敌方槽位编号；解码器按当前步槽位映射转换成 `(attacker_id, target_id)`。切换冷却、同阵营/已死亡/攻击域不符/区域外/被截断目标都会被掩码屏蔽；环境再次校验并拒绝非法命令（计惩罚）。
+- **移动与射击**：开火本身不占用移动时间（每 tick 冷却→目标校验→移动→开火，冷却只限制开火频率）。兵种模板可选 `fire_on_move: true/false`：为 true 的单位（tank/anti_air/infantry/aircraft）可在移动中开火；为 false（artillery）的单位本 tick 移动过则停火，须停稳后射击。`fire_on_move` 的防守单位在射程内且位于防御圈外时会边打边退回防御圈；`simulation.friendly_return_to_defend: true` 时，无目标的己方单位回防至防御圈内待命。
+- **预警圈 / 防御圈**：`command_area.warning_radius` 是探测与目标可分配边界，`command_area.defend_radius` 是突破判负红线；约束 `warning_radius > defend_radius`，显式配置时还会校验「防御单位出生在防御圈内、敌人从预警圈外进入」。`warning_radius` 缺省时沿用 `command_area.radius`（旧行为不变）。示例见 `configs/warning_d7.yaml`（W24 / D7 / 己方 5~6.5 / 敌方 26~30）。
+- **目标范围与攻防初始状态**：`command_area.target_zone` 支持 `inside`（只能打预警圈内的敌人，默认）、`buffer`（预警圈 + `target_buffer` 缓冲）、`all`（全图可打）。用 `python3 evaluation/advantage_test.py` 在镜像场景（`mirror_tank` / `mirror_mixed`，双方兵力完全相同）下做初始攻防优势对照，结果见 `runs/advantage_test.json`：`inside` 口径下防守方胜率约 0.37（镜像坦克）、放开范围后约 0.63。
+- **决策调度**：周期 2s、战略 10s、事件触发（新敌进入、高威胁出现、己方死亡、目标丢失等）带 0.5s 合并冷却；所有参数在配置里。模拟步长 0.1s，互不混淆。
+- **敌方行为**：第一版脚本敌人（每 2s 重新选择最近的可攻击己方单位；无目标时自动向防守中心推进），对应 `docs/对抗训练架构.md` 的第 1 阶段；后续对手池/自博弈可在 env 上替换对手策略。
+- **网络**：实体集合 Transformer（己方/敌方/全局 token 自注意力，2 层、d=96、4 头），每个己方槽位 query 与敌方槽位 key 做内积得到目标 logits（含 no-op 列），掩码后按槽位独立采样；价值头对带 mask 的 token 均值池化。同目录保留 MLP 基线（`--policy mlp`）用于对照。
+- **奖励**：击杀、高威胁击杀、己方/防守损失、突破、无效命令、无谓切换、时间惩罚、胜负终局奖励，全部在 `reward` 配置段，默认除以 30 归一化。
+- **场景**：9 个固定预设（坦克对坦克、防空混编对空、己方/敌方数量优势、多方向、火炮优先、损失后残余、镜像坦克、镜像混编）+ `random` 随机编制；种子固定即可复现。
+
+## 向量化后端（PyTorch 张量模拟器）
+
+```bash
+# 默认仍是 cpu（Python 模拟器）；torch 后端用于并行环境提速
+python3 train.py --config configs/torch_fast.yaml --backend torch --out runs/torch_150k
+python3 evaluation/perf_vectorized.py --devices cpu mps --envs 64 128 256 512 1024
+python3 evaluation/perf_baseline.py
+python3 -m unittest discover -s tests -v   # 22 个测试，含向量化/CPU 正确性对照
+```
+
+- `training.sim_backend`：`cpu`（默认，`environment/env.py`）或 `torch`（`environment/torch_vec_env.py`，批量为 `(B,N)` 张量，padding/mask、自动 reset）。
+- `training.torch.device`：`cpu | cuda | mps`；`dtype`：`float32 | float64`（CPU）+ `compile` / `amp` 开关。
+- PPO 设备侧训练器：`ai/torch_trainer.py`（rollout buffer / GAE / minibatch 全在设备张量上）。
+- 限制：向量化后端只支持周期/战略决策时刻（未实现事件触发决策，需精确对齐时关闭 `decision.trigger_events`），且只支持 MOBILE 单位。
+- 性能基准与结论见 [docs/性能优化报告.md](docs/性能优化报告.md)：当前 M1 Pro 上推荐 `torch` 后端 + `device: cpu` + `num_envs: 512`；MPS 因小算子在本次任务中反而更慢。
+
+## 设备选择（CPU / GPU）
+
+`training.device` 支持 `cpu`、`cuda`、`mps`、`auto`，也可用 `train.py --device` 覆盖。
+
+实测（当前 M2 Mac、PyTorch 2.8、batch=8）：
+- 策略前向 CPU 约 2.4 ms/batch，MPS 约 5.7 ms/batch —— **小网络 + 小 batch 下 MPS/Kernel 启动与传输开销大于计算收益，反而更慢**。
+- 训练主要耗时在 Python 模拟器（每步 0.1s tick × 单位遍历）和单步推理的固定开销，模型本身计算量很小；单局/迭代时间几乎由 CPU 侧决定。
+- 因此默认 `device: cpu`。只有换成 CUDA 显卡、并把 `num_envs` / 模型规模显著调大（例如 `num_envs` 32~64、`d_model` 256、batch 更大的 PPO 更新）时，GPU 才可能带来收益；届时用 `--device cuda` 即可，无需改代码。
+
+## 第一版不做
+
+- 无战争迷雾（完整信息）、无弹道/碰撞/地形/寻路、无建筑与海军/导弹实体（数据结构已预留，见 `docs/模拟单位数据结构.md` §12）。
+- 不实现断点续训（模型可保存/加载用于评估，继续训练从新策略开始）。
+- `adapters/vera20k.py` 的 `Vera20kAdapter` 仅为占位，未研究真实 SDK 前不实现。
+
+## 相关文档
+
+- [目标背景.md](../目标背景.md)
+- [模拟单位数据结构说明](../docs/模拟单位数据结构.md)
+- [对抗训练架构](../docs/对抗训练架构.md)
