@@ -28,6 +28,25 @@ python3 evaluation/make_replay.py --config configs/warning_real_500k.yaml \
 
 训练产物在 `--out` 目录：`model.pt`、`metrics.jsonl`（每次迭代的 return/胜率/损失）、`summary.json`、`config.yaml` 快照。从已有权重继续训练用 `--init-model runs/xxx/model.pt`（只加载网络参数，优化器状态与步数不恢复，学习率按本次步数重新退火）。
 
+### 攻击方策略训练与评估
+
+`training.controlled_team: ENEMY` 时策略控制敌方（攻击方），敌方同样通过「单位→目标」动作分配目标；`training.opponent_model` 指定的权重作为冻结的防守方对手，每步由环境提供己方视角观察。观察按行动方视角生成（own 槽位用完整特征、对手槽位用简版特征），奖励也按行动方视角取反，脚本攻击方用 `--scripted-attacker` 评估。
+
+```bash
+# 训练攻击方（默认从 configs/attacker_real_500k.yaml 的 init_model 热启动，对手为 warning_real_3m 防守权重）
+python3 train.py --config configs/attacker_real_500k.yaml --out runs/warning_attacker_500k
+
+# 评估攻击方：胜率 = 突破或全灭防守方；同时统计突破率、击杀/损失、平均时间
+python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml \
+    --model runs/warning_attacker_500k/model.pt --episodes 50 --out runs/warning_attacker_500k/eval.json
+
+# 脚本攻击方基线（旧的目标分配规则 + 新的边打边进移动规则）
+python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml \
+    --scripted-attacker --policy runs/warning_real_3m/model.pt --episodes 50
+```
+
+移动规则：`fire_on_move: true` 的己方单位在射程内且防御圈外时边打边退回防御圈；`fire_on_move: true` 的敌方单位在射程内且防御圈外时边打边向中心推进，不再进入射程后就地站桩。
+
 ## 目录
 
 ```text
@@ -52,6 +71,7 @@ awacs-training/
 │   ├── benchmark.py     # 固定种子评估指标、随机基线
 │   ├── visualize.py     # 二维战场快照 PNG
 │   ├── make_replay.py    # 对局回放数据 + 单文件 Web 可视化
+│   ├── evaluate_attacker.py  # 攻击方（controlled_team=ENEMY）评估
 │   ├── advantage_test.py # 目标区域口径的攻防优势对照
 │   └── perf_baseline.py / perf_vectorized.py  # 性能基准
 ├── adapters/
@@ -109,7 +129,7 @@ python3 -m unittest discover -s tests -v   # 22 个测试，含向量化/CPU 正
 ## 第一版不做
 
 - 无战争迷雾（完整信息）、无弹道/碰撞/地形/寻路、无建筑与海军/导弹实体（数据结构已预留，见 `docs/模拟单位数据结构.md` §12）。
-- 不实现断点续训（模型可保存/加载用于评估，继续训练从新策略开始）。
+- 续训用 `--init-model`（只加载网络参数，不恢复优化器状态和步数）；攻击方训练用 `training.controlled_team: ENEMY` + 冻结的 `training.opponent_model`。
 - `adapters/vera20k.py` 的 `Vera20kAdapter` 仅为占位，未研究真实 SDK 前不实现。
 
 ## 相关文档

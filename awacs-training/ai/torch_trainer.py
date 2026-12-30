@@ -58,6 +58,20 @@ class TorchPPOTrainer:
         if init_model:
             payload = self.policy.load(str(init_model))
             print("[torch_trainer] loaded init model: %s (steps=%s)" % (init_model, payload.get("timesteps")), flush=True)
+        # attacker 模式：策略控制敌方（攻击方），对手是冻结的防守方策略
+        self.controlled_enemy = bool(getattr(self.env, "controlled_enemy", False))
+        self.opponent_policy = None
+        if self.controlled_enemy:
+            opponent_model = deep_get(self.cfg, "training.opponent_model", None)
+            if not opponent_model:
+                raise ValueError("attacker 模式必须配置 training.opponent_model（冻结的防守方权重）")
+            self.opponent_policy = Policy(self.cfg)
+            self.opponent_policy.load(str(opponent_model))
+            for param in self.opponent_policy.net.parameters():
+                param.requires_grad_(False)
+            self.opponent_policy.net.eval()
+            self.opponent_deterministic = bool(deep_get(self.cfg, "training.opponent_deterministic", True))
+            print("[torch_trainer] controlled_team=ENEMY opponent=%s deterministic=%s" % (opponent_model, self.opponent_deterministic), flush=True)
         self.optimizer = torch.optim.Adam(self.policy.net.parameters(), lr=self._lr(), eps=1e-5)
 
         self.use_compile = bool(deep_get(cfg, "training.torch.compile", False))
@@ -108,7 +122,11 @@ class TorchPPOTrainer:
             actions[step] = act
             logps[step] = out["logp"]
             values[step] = out["value"]
-            obs, reward, done, info = self.env.step(act)
+            if self.opponent_policy is not None:
+                opp_out = self.opponent_policy.act_tensors(self.env.opp_obs, deterministic=self.opponent_deterministic)
+                obs, reward, done, info = self.env.step(act, opponent_actions=opp_out["actions"])
+            else:
+                obs, reward, done, info = self.env.step(act)
             rewards[step] = reward
             dones[step] = done.float()
             ep_returns = ep_returns + reward

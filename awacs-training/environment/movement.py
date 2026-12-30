@@ -2,7 +2,8 @@
 
 行为约定：
 - 有目标且在射程外：向目标直线前进，停在射程边缘；
-- 有目标且已在射程内：默认停稳射击；`fire_on_move` 单位若在防御圈外则边打边退回防御圈；
+- 有目标且已在射程内：默认停稳射击；`fire_on_move` 己方单位若在防御圈外则边打边退回防御圈，
+  `fire_on_move` 敌方单位若在防御圈外则边打边向中心推进（攻击方不会进入射程后就地站桩）；
 - 无目标：敌方按 `enemy_advance` 向中心推进；己方按 `friendly_return_to_defend` 回防御圈待命。
 """
 from __future__ import annotations
@@ -55,6 +56,12 @@ def step_movement(
                 if unit.fire_on_move and unit.team is Team.FRIENDLY and outside_defend:
                     # 边打边退回防御圈
                     nx, ny = _step_toward(unit, center[0], center[1], defend_radius, dt)
+                    unit.move_target_x = center[0]
+                    unit.move_target_y = center[1]
+                    updates[uid] = (nx, ny)
+                elif unit.fire_on_move and unit.team is Team.ENEMY and outside_defend:
+                    # 攻击方边打边向中心推进，直到进入防御圈触发突破
+                    nx, ny = _step_toward(unit, center[0], center[1], 0.0, dt)
                     unit.move_target_x = center[0]
                     unit.move_target_y = center[1]
                     updates[uid] = (nx, ny)
