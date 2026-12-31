@@ -228,7 +228,7 @@ class App:
             "attackers": self.models["attackers"],
             "defenders": self.models["defenders"],
             "scenarios": self.scenarios,
-            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped20_v5_500k"),
+            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped20_v6_500k"),
             "default_defender": self._default(self.models["defenders"], "warning_defender_shaped20_300k"),
             "default_scenario": default_scenario,
             "default_seed": 1000,

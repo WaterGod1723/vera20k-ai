@@ -206,6 +206,10 @@ python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped20_v5_50
 
 500 局评估（每场景 50 局、seed-base 1000）：攻击方 v5 对防守方 v4 胜率 **0.582**（防守方 0.418），基线攻击方 v4 在同一规则、同一对手下胜率 **0.334**（防守方 0.666）；攻击方 v5 的“全歼防守方机动单位”获胜占全部对局 **0.102**（基线 0.054），平均击毁防守方 **9.55** 个（基线 7.83），平均对局时长 83.6 秒（基线 96.0 秒）。攻击方胜率明显提升，全歼获胜场次约翻倍；但全歼仍只占攻击方胜局的约 17.5%，多数胜场仍靠击毁中心目标，说明“人数优势 + 全歼判胜”有效但尚未把全歼变成主导策略。训练末段 rollout 胜率仍在上升（0.41→0.45），继续训练可能进一步提升。
 
+### 攻击方 v6：继续迭代达到约 75% 目标
+
+`configs/attacker_shaped20_v6_500k.yaml` 从攻击方 v5 权重继续训练 491,520 步（约 15 分钟，CPU 向量化环境），规则和冻结对手防守方 v4 不变。500 局评估（每场景 50 局、seed-base 1000）：攻击方 v6 胜率 **0.842**（防守方 0.158），相比 v5 的 0.582 明显提升，已达到约 75% 的停止条件；全歼防守方机动单位获胜占全部对局 0.164（v5 0.102），平均对局时长 63.2 秒（v5 83.6 秒），平均击毁防守方 11.11 个（v5 9.55）。分场景中 `after_losses` 为 1.00、`mixed_aa_vs_air` 0.98、`friendly_advantage` 0.96、`multi_direction` 0.96，`tank_vs_tank` 与 `mirror_tank` 均为 0.58、`mirror_mixed` 0.78；攻击方训练末段 rollout 胜率 0.76。Web 默认对局中的攻击方切换为 `warning_attacker_shaped20_v6_500k`，随后以攻击方 v6 为对手训练防守方 v6（`configs/defender_shaped20_v6_500k.yaml`），继续交替对抗迭代。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
@@ -215,7 +219,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_v5_500k` vs `warning_defender_shaped20_300k`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_v6_500k` vs `warning_defender_shaped20_300k`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
 页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 
