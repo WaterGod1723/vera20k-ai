@@ -105,6 +105,12 @@ scenario:
   damage_scale_range: [0.9, 1.1]
   friendly_spawn_radius: [5.0, 6.5]
   enemy_distance_range: [26.0, 30.0]
+  # 攻击方固定从一侧弧线出生，避免随机 360° 出生默认形成包围；
+  # 分兵/包抄由策略自行学习。multi_direction 预设也会按单侧固定弧线生成。
+  enemy_spawn_mode: fixed
+  enemy_spawn_angle_deg: 0.0
+  enemy_spawn_arc_deg: 60.0
+  enemy_spawn_distance: 28.0
 
 training:
   policy: transformer

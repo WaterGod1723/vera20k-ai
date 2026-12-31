@@ -218,6 +218,10 @@ python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped20_v5_50
 
 当前观察状态仍不包含“谁正在被攻击/本步承受多少伤害”等显式历史特征；若要继续提升防守方对集火的响应，可优先在扩展输入层时加入这些特征或引入 RNN 记忆，再从 v7 权重继续微调。
 
+### 攻击方固定单侧出生（让策略自己学包围）
+
+`scenario.enemy_spawn_mode: fixed` 时，攻击方不再按 360° 随机方向出生，而是固定从 `enemy_spawn_angle_deg` 指定的方向、沿 `enemy_spawn_arc_deg` 弧线、在 `enemy_spawn_distance` 距离上出生；`multi_direction` 预设在该模式下也按单侧固定弧线生成，不再默认形成包围。包围、分兵和包抄由策略自行学习，`enemy_spawn_mode` 缺省仍为 `random` 以兼容历史配置。`configs/web_rules_20.yaml` 与攻击方 v7 固定出生配置已启用该模式；对应测试见 `tests/test_combat_obs.py::test_fixed_enemy_spawn_single_side`。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
@@ -227,7 +231,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_v6_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20，攻击方固定从东侧弧线出生），默认对局为 `warning_attacker_shaped20_v6_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
 页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 

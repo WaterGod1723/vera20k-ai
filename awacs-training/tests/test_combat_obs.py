@@ -95,6 +95,22 @@ class TestObservationAndScenario(unittest.TestCase):
         c = generate_scenario(cfg, seed=124, name="mixed_aa_vs_air")
         self.assertNotEqual(a, c)
 
+    def test_fixed_enemy_spawn_single_side(self):
+        cfg = load_config(CFG_PATH)
+        cfg["scenario"]["enemy_spawn_mode"] = "fixed"
+        cfg["scenario"]["enemy_spawn_angle_deg"] = 0.0
+        cfg["scenario"]["enemy_spawn_arc_deg"] = 60.0
+        cfg["scenario"]["enemy_spawn_distance"] = 28.0
+        a = generate_scenario(cfg, seed=1, name="multi_direction")
+        b = generate_scenario(cfg, seed=9, name="multi_direction")
+        ea = [u for u in a["units"] if u["team"] is Team.ENEMY]
+        eb = [u for u in b["units"] if u["team"] is Team.ENEMY]
+        self.assertEqual([(u["x"], u["y"]) for u in ea], [(u["x"], u["y"]) for u in eb])
+        self.assertTrue(all(u["x"] > 0 for u in ea))
+        self.assertGreater(len({round(u["y"], 4) for u in ea}), 1)
+        for u in ea:
+            self.assertAlmostEqual((u["x"] ** 2 + u["y"] ** 2) ** 0.5, 28.0, places=4)
+
     def test_all_presets_within_slots(self):
         cfg = load_config(CFG_PATH)
         for name in cfg["scenario"]["names"]:

@@ -168,6 +168,16 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
     center_y = float(deep_get(cfg, "command_area.center_y", 0.0))
     friendly_spawn = deep_get(cfg, "scenario.friendly_spawn_radius", [6.0, 15.0])
     enemy_dist = deep_get(cfg, "scenario.enemy_distance_range", [22.0, 28.0])
+    enemy_spawn_mode = str(deep_get(cfg, "scenario.enemy_spawn_mode", "random")).lower()
+    if enemy_spawn_mode not in ("random", "fixed"):
+        raise ValueError("scenario.enemy_spawn_mode 必须是 random 或 fixed: %s" % enemy_spawn_mode)
+    fixed_angle_deg = float(deep_get(cfg, "scenario.enemy_spawn_angle_deg", 0.0))
+    fixed_arc_deg = float(deep_get(cfg, "scenario.enemy_spawn_arc_deg", 60.0))
+    fixed_dist = deep_get(cfg, "scenario.enemy_spawn_distance", None)
+    if fixed_dist is None:
+        fixed_dist = 0.5 * (float(enemy_dist[0]) + float(enemy_dist[1]))
+    fixed_dist = float(fixed_dist)
+    n_enemy = len(preset["enemy"])
 
     units = []
     for unit_type in preset["friendly"]:
@@ -185,15 +195,27 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
 
     directions = int(preset.get("directions", 0))
     base_angles = []
-    if directions > 0:
+    if enemy_spawn_mode == "random" and directions > 0:
         offset = float(rng.uniform(0.0, 2.0 * math.pi))
         base_angles = [offset + 2.0 * math.pi * i / directions for i in range(directions)]
     for idx, unit_type in enumerate(preset["enemy"]):
-        if base_angles:
+        if enemy_spawn_mode == "fixed":
+            # 固定从一侧弧线出生：所有攻击单位初始都在同一侧，
+            # 不再默认分散在 360°，包围/分兵由策略自行学习。
+            if n_enemy > 1:
+                angle_deg = fixed_angle_deg + (idx - 0.5 * (n_enemy - 1)) * (
+                    fixed_arc_deg / float(n_enemy - 1)
+                )
+            else:
+                angle_deg = fixed_angle_deg
+            angle = math.radians(angle_deg)
+            dist = fixed_dist
+        elif base_angles:
             angle = base_angles[idx % len(base_angles)] + float(rng.normal(0.0, 0.15))
+            dist = float(rng.uniform(float(enemy_dist[0]), float(enemy_dist[1])))
         else:
             angle = float(rng.uniform(0.0, 2.0 * math.pi))
-        dist = float(rng.uniform(float(enemy_dist[0]), float(enemy_dist[1])))
+            dist = float(rng.uniform(float(enemy_dist[0]), float(enemy_dist[1])))
         units.append(
             {
                 "team": Team.ENEMY,
