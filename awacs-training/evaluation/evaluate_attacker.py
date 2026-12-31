@@ -1,9 +1,14 @@
-"""攻击方评估：攻击策略（控制敌方）对阵冻结的防守策略，按固定种子统计突破/击杀。
+"""策略对抗评估：指定阵营策略对阵冻结对手策略（或脚本攻击方），按固定种子统计突破/击杀。
 
 用法：
+  # 攻击策略（控制敌方）对阵冻结防守策略
   python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml \
       --model runs/warning_attacker_500k/model.pt --episodes 50 --out runs/warning_attacker_500k/eval.json
-  # 脚本攻击方（旧脚本目标分配 + 新移动规则）基线：
+  # 防守策略（控制己方）对阵冻结攻击策略
+  python3 evaluation/evaluate_attacker.py --config configs/defender_real_500k.yaml \
+      --policy-team FRIENDLY --model runs/warning_defender_500k/model.pt \
+      --opponent runs/warning_attacker_500k/model.pt --episodes 50
+  # 脚本攻击方基线（防守策略对阵脚本敌方）
   python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml \
       --scripted-attacker --policy runs/warning_real_3m/model.pt --episodes 50
 """
@@ -40,13 +45,12 @@ def _force_cpu(cfg):
     return cfg
 
 
-def evaluate_scenario(cfg, scenario, episodes, seed_base, attacker_policy, defender_policy, scripted_attacker):
+def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scripted_attacker, policy_team="ENEMY"):
+    """policy 控制 policy_team 阵营；scripted_attacker 时 policy 为防守方、敌方脚本控制。"""
     B = int(episodes)
     cfg = _force_cpu(cfg)
-    if scripted_attacker:
-        cfg["training"]["controlled_team"] = "FRIENDLY"
-    else:
-        cfg["training"]["controlled_team"] = "ENEMY"
+    cfg["training"]["controlled_team"] = "FRIENDLY" if scripted_attacker else policy_team
+    cfg["training"]["opponent_policy"] = (not scripted_attacker) and policy_team == "FRIENDLY"
     env = TorchBattlefieldEnv(cfg, B, device="cpu", scenario_name=scenario, seed=seed_base)
     obs = env.reset(seeds=[seed_base + k for k in range(B)])
     decision_interval = float(deep_get(cfg, "decision.decision_interval", 2.0))
@@ -58,11 +62,11 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, attacker_policy, defen
         if not pending:
             break
         if scripted_attacker:
-            act = defender_policy.act_tensors(obs, deterministic=True)["actions"]
+            act = policy.act_tensors(obs, deterministic=True)["actions"]
             obs, _, done, info = env.step(act)
         else:
-            act = attacker_policy.act_tensors(obs, deterministic=True)["actions"]
-            opp_act = defender_policy.act_tensors(env.opp_obs, deterministic=True)["actions"]
+            act = policy.act_tensors(obs, deterministic=True)["actions"]
+            opp_act = opponent.act_tensors(env.opp_obs, deterministic=True)["actions"]
             obs, _, done, info = env.step(act, opponent_actions=opp_act)
         done_envs = info["done_envs"].tolist()
         for i in done_envs:
@@ -139,15 +143,16 @@ def format_report(report):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="评估攻击方策略（对阵冻结防守策略）")
+    ap = argparse.ArgumentParser(description="评估交战双方策略（攻击方/防守方任一方为策略）")
     ap.add_argument("--config", default=os.path.join(ROOT, "configs/attacker_real_500k.yaml"))
-    ap.add_argument("--model", default=None, help="攻击方权重")
-    ap.add_argument("--opponent", default=None, help="防守方权重，默认取配置 training.opponent_model")
+    ap.add_argument("--model", default=None, help="被评估策略权重")
+    ap.add_argument("--policy-team", choices=["ENEMY", "FRIENDLY"], default="ENEMY", help="--model 控制的阵营：ENEMY=攻击方，FRIENDLY=防守方")
+    ap.add_argument("--opponent", default=None, help="对手策略权重，默认取配置 training.opponent_model")
     ap.add_argument("--episodes", type=int, default=50, help="每个场景的回合数")
     ap.add_argument("--seed-base", type=int, default=1000)
     ap.add_argument("--scenarios", nargs="*", default=None)
     ap.add_argument("--out", default=None)
-    ap.add_argument("--scripted-attacker", action="store_true", help="评估脚本攻击方基线（不加载 --model）")
+    ap.add_argument("--scripted-attacker", action="store_true", help="敌方脚本控制，--model 为防守方权重")
     ap.add_argument("--policy", default=None, help="--scripted-attacker 模式下的防守方权重")
     args = ap.parse_args()
 
@@ -155,29 +160,38 @@ def main():
     scenarios = args.scenarios or list(deep_get(cfg, "scenario.names", []))
 
     if args.scripted_attacker:
-        policy_path = args.policy or args.opponent or deep_get(cfg, "training.opponent_model", None)
+        policy_path = args.policy or args.model or args.opponent or deep_get(cfg, "training.opponent_model", None)
         if not policy_path:
-            raise SystemExit("--scripted-attacker 需要 --policy/--opponent 或配置 training.opponent_model")
-        defender = Policy(cfg)
-        defender.load(policy_path)
-        attacker = None
-        label = "scripted_attacker"
+            raise SystemExit("--scripted-attacker 需要 --policy/--model/--opponent 或配置 training.opponent_model")
+        policy = Policy(cfg)
+        policy.load(policy_path)
+        opponent = None
+        policy_team = "FRIENDLY"
+        label = "defender:%s vs scripted_attacker" % policy_path
     else:
         if not args.model:
-            raise SystemExit("需要 --model（攻击方权重）；脚本基线请加 --scripted-attacker")
-        attacker = Policy(cfg)
-        attacker.load(args.model)
+            raise SystemExit("需要 --model（策略权重）；脚本对手基线请加 --scripted-attacker")
+        policy = Policy(cfg)
+        policy.load(args.model)
         opp_path = args.opponent or deep_get(cfg, "training.opponent_model", None)
         if not opp_path:
             raise SystemExit("需要 --opponent 或配置 training.opponent_model")
-        defender = Policy(cfg)
-        defender.load(opp_path)
-        label = "attacker:%s vs defender:%s" % (args.model, opp_path)
+        opponent = Policy(cfg)
+        opponent.load(opp_path)
+        policy_team = args.policy_team
+        label = "%s:%s vs %s:%s" % (
+            "attacker" if policy_team == "ENEMY" else "defender",
+            args.model,
+            "defender" if policy_team == "ENEMY" else "attacker",
+            opp_path,
+        )
 
     report = {"policy": label, "scenarios": {}, "overall": {}}
     all_records = []
     for scenario in scenarios:
-        records = evaluate_scenario(cfg, scenario, args.episodes, args.seed_base, attacker, defender, args.scripted_attacker)
+        records = evaluate_scenario(
+            cfg, scenario, args.episodes, args.seed_base, policy, opponent, args.scripted_attacker, policy_team
+        )
         all_records.extend(records)
         report["scenarios"][scenario] = summarize(records)
     report["overall"] = summarize(all_records)

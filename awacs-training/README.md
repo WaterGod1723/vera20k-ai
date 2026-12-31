@@ -47,6 +47,21 @@ python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml
 
 移动规则：`fire_on_move: true` 的己方单位在射程内且防御圈外时边打边退回防御圈；`fire_on_move: true` 的敌方单位在射程内且防御圈外时边打边向中心推进，不再进入射程后就地站桩。
 
+### 防守方对抗训练与评估
+
+防守方默认由脚本控制敌方；配置 `training.opponent_policy: true` 时改由 `training.opponent_model` 指定的冻结攻击策略控制敌方（与攻击方训练相同的双边视角机制）。训练配置 `configs/defender_real_500k.yaml` 从 3M 防守权重热启动，对阵 `runs/warning_attacker_500k/model.pt`。
+
+```bash
+# 训练防守方
+python3 train.py --config configs/defender_real_500k.yaml --out runs/warning_defender_500k
+
+# 评估防守方对阵冻结攻击策略：att_win/def_win 均按攻击方/防守方统计
+python3 evaluation/evaluate_attacker.py --config configs/defender_real_500k.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_500k/model.pt \
+    --opponent runs/warning_attacker_500k/model.pt --episodes 50 \
+    --out runs/warning_defender_500k/eval.json
+```
+
 ## 目录
 
 ```text
@@ -71,7 +86,7 @@ awacs-training/
 │   ├── benchmark.py     # 固定种子评估指标、随机基线
 │   ├── visualize.py     # 二维战场快照 PNG
 │   ├── make_replay.py    # 对局回放数据 + 单文件 Web 可视化
-│   ├── evaluate_attacker.py  # 攻击方（controlled_team=ENEMY）评估
+│   ├── evaluate_attacker.py  # 策略对抗评估（攻击方/防守方任一方为策略）
 │   ├── advantage_test.py # 目标区域口径的攻防优势对照
 │   └── perf_baseline.py / perf_vectorized.py  # 性能基准
 ├── adapters/
@@ -129,7 +144,7 @@ python3 -m unittest discover -s tests -v   # 22 个测试，含向量化/CPU 正
 ## 第一版不做
 
 - 无战争迷雾（完整信息）、无弹道/碰撞/地形/寻路、无建筑与海军/导弹实体（数据结构已预留，见 `docs/模拟单位数据结构.md` §12）。
-- 续训用 `--init-model`（只加载网络参数，不恢复优化器状态和步数）；攻击方训练用 `training.controlled_team: ENEMY` + 冻结的 `training.opponent_model`。
+- 续训用 `--init-model`（只加载网络参数，不恢复优化器状态和步数）；策略对手模式用 `training.controlled_team` 指定策略控制阵营（ENEMY=攻击方，FRIENDLY=防守方），`training.opponent_model` 指定冻结对手权重；防守方对手策略需显式 `training.opponent_policy: true`。
 - `adapters/vera20k.py` 的 `Vera20kAdapter` 仅为占位，未研究真实 SDK 前不实现。
 
 ## 相关文档

@@ -58,20 +58,24 @@ class TorchPPOTrainer:
         if init_model:
             payload = self.policy.load(str(init_model))
             print("[torch_trainer] loaded init model: %s (steps=%s)" % (init_model, payload.get("timesteps")), flush=True)
-        # attacker 模式：策略控制敌方（攻击方），对手是冻结的防守方策略
+        # 策略对手模式：策略控制 training.controlled_team，另一方由冻结对手策略控制
         self.controlled_enemy = bool(getattr(self.env, "controlled_enemy", False))
         self.opponent_policy = None
-        if self.controlled_enemy:
+        if getattr(self.env, "policy_opponent", False):
             opponent_model = deep_get(self.cfg, "training.opponent_model", None)
             if not opponent_model:
-                raise ValueError("attacker 模式必须配置 training.opponent_model（冻结的防守方权重）")
+                raise ValueError("策略对手模式必须配置 training.opponent_model（冻结的对手权重）")
             self.opponent_policy = Policy(self.cfg)
             self.opponent_policy.load(str(opponent_model))
             for param in self.opponent_policy.net.parameters():
                 param.requires_grad_(False)
             self.opponent_policy.net.eval()
             self.opponent_deterministic = bool(deep_get(self.cfg, "training.opponent_deterministic", True))
-            print("[torch_trainer] controlled_team=ENEMY opponent=%s deterministic=%s" % (opponent_model, self.opponent_deterministic), flush=True)
+            print(
+                "[torch_trainer] controlled_team=%s opponent=%s deterministic=%s"
+                % ("ENEMY" if self.controlled_enemy else "FRIENDLY", opponent_model, self.opponent_deterministic),
+                flush=True,
+            )
         self.optimizer = torch.optim.Adam(self.policy.net.parameters(), lr=self._lr(), eps=1e-5)
 
         self.use_compile = bool(deep_get(cfg, "training.torch.compile", False))

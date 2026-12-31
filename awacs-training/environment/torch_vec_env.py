@@ -75,9 +75,14 @@ class TorchBattlefieldEnv:
         self.high_threat_threshold = float(deep_get(cfg, "decision.high_threat_event_threshold", 4.0))
         self.enemy_advance = bool(deep_get(cfg, "simulation.enemy_advance", True))
         self.friendly_return_to_defend = bool(deep_get(cfg, "simulation.friendly_return_to_defend", False))
-        self.controlled_enemy = str(deep_get(cfg, "training.controlled_team", "FRIENDLY")).upper() == "ENEMY"
-        if self.controlled_enemy and self.F != self.E:
-            raise ValueError("attacker 模式要求 action.max_friendly_slots == action.max_enemy_slots")
+        team = str(deep_get(cfg, "training.controlled_team", "FRIENDLY")).upper()
+        self.controlled_enemy = team == "ENEMY"
+        # 对手由策略控制：攻击方训练恒为策略对手；防守方训练需显式 training.opponent_policy=true
+        self.policy_opponent = self.controlled_enemy or (
+            team == "FRIENDLY" and bool(deep_get(cfg, "training.opponent_policy", False))
+        )
+        if self.policy_opponent and self.F != self.E:
+            raise ValueError("策略对手模式要求 action.max_friendly_slots == action.max_enemy_slots")
         self.center_x = float(deep_get(cfg, "command_area.center_x", 0.0))
         self.center_y = float(deep_get(cfg, "command_area.center_y", 0.0))
         self.radius = float(deep_get(cfg, "command_area.radius", 20.0))
@@ -297,8 +302,8 @@ class TorchBattlefieldEnv:
         if seeds is None:
             seeds = [int(self._seed_rng.integers(0, 2**31 - 1)) for _ in range(self.B)]
         self._reset_envs(self.env_ids, seeds)
-        # CPU 环境在 reset 时让敌方脚本立即选一次目标；attacker 模式由对手策略在 step 时给出
-        if not self.controlled_enemy:
+        # CPU 环境在 reset 时让敌方脚本立即选一次目标；脚本对手关闭，由对手策略在 step 时给出
+        if not self.policy_opponent:
             self._script_enemy(torch.ones(self.B, dtype=torch.bool, device=self.device))
         obs = self._observe()
         self._last_obs = obs
@@ -317,11 +322,18 @@ class TorchBattlefieldEnv:
             self._persp[True] = persp_e
             self._last_opp_obs = obs_f
             return obs_e
+        if self.policy_opponent:
+            # 防守方训练：策略控制己方，对手策略控制敌方
+            obs_e, persp_e = self._observe_perspective(True)
+            self._persp[True] = persp_e
+            self._last_opp_obs = obs_e
+        else:
+            self._last_opp_obs = None
         return obs_f
 
     @property
     def opp_obs(self):
-        """对手（未被策略控制的一方）视角的观察；仅 attacker 模式有值。"""
+        """对手（未被策略控制的一方）视角的观察；仅策略对手模式有值。"""
         return self._last_opp_obs
 
     def _observe_perspective(self, team_enemy: bool):
@@ -644,8 +656,8 @@ class TorchBattlefieldEnv:
     def step(self, actions: torch.Tensor, opponent_actions: Optional[torch.Tensor] = None):
         """actions: (B, own_cap) long，0=不分配，1..opp_cap=当前观察的对手槽位。
 
-        默认（FRIENDLY）由策略控制己方、脚本控制敌方；attacker 模式（ENEMY）由策略控制敌方，
-        opponent_actions 控制己方（防守方对手策略），不传则己方不分配目标。
+        默认（FRIENDLY）由策略控制己方、脚本控制敌方；attacker 模式（ENEMY）由策略控制敌方；
+        策略对手模式（training.opponent_policy=true 或 attacker 模式）由 opponent_actions 控制另一方。
         """
         dev = self.device
         actions = actions.to(dev).long()
@@ -669,18 +681,19 @@ class TorchBattlefieldEnv:
         norm_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
 
         # ---------- 1) 解码 + 校验命令 ----------
-        if self.controlled_enemy:
-            pc = self._persp[True]
+        if self.policy_opponent:
+            self_persp = self._persp[True] if self.controlled_enemy else self._persp[False]
+            opp_persp = self._persp[False] if self.controlled_enemy else self._persp[True]
+            if opponent_actions is None:
+                raise ValueError("策略对手模式必须传入 opponent_actions")
             reward = self._apply_actions(
-                actions, pc["own_map"], pc["own_mask"], pc["opp_map"], obs["action_mask"],
+                actions, self_persp["own_map"], self_persp["own_mask"], self_persp["opp_map"], obs["action_mask"],
                 r_switch_pen, r_inv, r_inv_switch,
             )
-            if opponent_actions is not None:
-                po = self._persp[False]
-                self._apply_actions(
-                    opponent_actions, po["own_map"], po["own_mask"], po["opp_map"],
-                    self._last_opp_obs["action_mask"], r_switch_pen, r_inv, r_inv_switch,
-                )
+            self._apply_actions(
+                opponent_actions, opp_persp["own_map"], opp_persp["own_mask"], opp_persp["opp_map"],
+                self._last_opp_obs["action_mask"], r_switch_pen, r_inv, r_inv_switch,
+            )
         else:
             pf = self._persp[False]
             reward = self._apply_actions(
@@ -724,15 +737,15 @@ class TorchBattlefieldEnv:
         enemy_killed = (self.init_enemy - enemy_alive).clamp(min=0)
         friendly_lost = (self.init_friendly - friendly_alive).clamp(min=0)
 
-        # 未终止的环境：默认模式下在本 step 末尾（t = 决策时刻）让敌方脚本重新选目标
-        if not self.controlled_enemy:
+        # 未终止的环境：脚本对手在 step 末尾（t = 决策时刻）重新选目标
+        if not self.policy_opponent:
             self._script_enemy(active)
         # 已终止环境：记录结果后重置（与 CPU VecEnv 自动 reset 一致）
         done_envs = torch.nonzero(done_now, as_tuple=False).flatten()
         if done_envs.numel() > 0:
             new_seeds = [int(self._seed_rng.integers(0, 2**31 - 1)) for _ in range(int(done_envs.numel()))]
             self._reset_envs(done_envs, new_seeds)
-            if not self.controlled_enemy:
+            if not self.policy_opponent:
                 self._script_enemy(torch.zeros(self.B, dtype=torch.bool, device=dev).scatter_(0, done_envs, True))
 
         if use_norm:

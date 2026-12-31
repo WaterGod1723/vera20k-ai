@@ -48,6 +48,24 @@ class TestAttackerEnv(unittest.TestCase):
         self.assertIn("won", info)
         self.assertIsNotNone(env.opp_obs)
 
+    def test_defender_mode_with_policy_opponent(self):
+        cfg = load_config(CFG_PATH)
+        cfg["training"]["controlled_team"] = "FRIENDLY"
+        cfg["training"]["opponent_policy"] = True
+        env = TorchBattlefieldEnv(cfg, 2, device="cpu", scenario_name="tank_vs_tank", seed=7)
+        obs = env.reset(seeds=[7, 8])
+        self.assertIsNotNone(env.opp_obs)
+        self.assertEqual(env.opp_obs["action_mask"].shape, (2, env.F, env.E + 1))
+        with self.assertRaises(ValueError):
+            env.step(torch.zeros(2, env.F, dtype=torch.long))
+        obs2, reward, done, info = env.step(
+            torch.zeros(2, env.F, dtype=torch.long),
+            opponent_actions=torch.zeros(2, env.E, dtype=torch.long),
+        )
+        self.assertEqual(reward.shape, (2,))
+        self.assertTrue(torch.isfinite(reward).all())
+        self.assertIn("won", info)
+
     def test_attacker_trainer_smoke(self):
         import tempfile
         from ai.policy import Policy
@@ -69,6 +87,33 @@ class TestAttackerEnv(unittest.TestCase):
             trainer = TorchPPOTrainer(cfg, tmp)
             summary = trainer.train()
             self.assertTrue(trainer.env.controlled_enemy)
+            self.assertIsNotNone(trainer.opponent_policy)
+            self.assertEqual(summary["iterations"], 1)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "model.pt")))
+
+    def test_defender_trainer_smoke(self):
+        import tempfile
+        from ai.policy import Policy
+        from ai.torch_trainer import TorchPPOTrainer
+        cfg = load_config(CFG_PATH)
+        cfg["training"]["controlled_team"] = "FRIENDLY"
+        cfg["training"]["opponent_policy"] = True
+        cfg["training"]["device"] = "cpu"
+        cfg["training"]["torch"]["device"] = "cpu"
+        cfg["training"]["num_envs"] = 2
+        cfg["training"]["rollout_steps"] = 2
+        cfg["training"]["total_timesteps"] = 4
+        cfg["training"]["minibatch_size"] = 4
+        cfg["training"]["update_epochs"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            opp = Policy(cfg)
+            opp_path = os.path.join(tmp, "opp.pt")
+            opp.save(opp_path)
+            cfg["training"]["opponent_model"] = opp_path
+            trainer = TorchPPOTrainer(cfg, tmp)
+            summary = trainer.train()
+            self.assertFalse(trainer.env.controlled_enemy)
+            self.assertTrue(trainer.env.policy_opponent)
             self.assertIsNotNone(trainer.opponent_policy)
             self.assertEqual(summary["iterations"], 1)
             self.assertTrue(os.path.exists(os.path.join(tmp, "model.pt")))
