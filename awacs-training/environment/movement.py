@@ -5,6 +5,9 @@
 - 有目标且已在射程内：默认停稳射击；`fire_on_move` 己方单位若在防御圈外则边打边退回防御圈，
   `fire_on_move` 敌方单位若在防御圈外则边打边向中心推进（攻击方不会进入射程后就地站桩）；
 - 无目标：敌方按 `enemy_advance` 向中心推进；己方按 `friendly_return_to_defend` 回防御圈待命。
+- 方向命令（`unit.move_direction`）：优先于上述所有行为，沿指定方向单位向量直线前进；若前方
+  `direction_block_distance` 内、横向偏差不超过 `direction_block_half_width` 存在任意存活单位
+  （敌我均算，不含自身），则本 tick 停止前进。
 """
 from __future__ import annotations
 
@@ -27,6 +30,26 @@ def _step_toward(unit: Unit, tx: float, ty: float, stop_distance: float, dt: flo
     return unit.x + dx / dist * step, unit.y + dy / dist * step
 
 
+def _direction_blocked(
+    unit: Unit,
+    units: Dict[int, Unit],
+    dirx: float,
+    diry: float,
+    block_distance: float,
+    block_half_width: float,
+) -> bool:
+    """前方走廊内是否存在任意存活单位（敌我均算，不含自身）。"""
+    for other in units.values():
+        if other.id == unit.id or not other.alive:
+            continue
+        dx, dy = other.x - unit.x, other.y - unit.y
+        forward = dx * dirx + dy * diry
+        lateral = abs(-dx * diry + dy * dirx)
+        if forward >= -1e-9 and forward <= block_distance + 1e-9 and lateral <= block_half_width + 1e-9:
+            return True
+    return False
+
+
 def step_movement(
     units: Dict[int, Unit],
     dt: float,
@@ -35,6 +58,9 @@ def step_movement(
     bounds: Tuple[float, float, float, float],
     defend_radius: Optional[float] = None,
     friendly_return_to_defend: bool = False,
+    directions: Tuple[Tuple[float, float], ...] = (),
+    direction_block_distance: float = 0.0,
+    direction_block_half_width: float = 0.0,
 ) -> Set[int]:
     """更新所有存活单位位置与 move_target_* 字段，返回本 tick 实际移动过的单位 id 集合。"""
     min_x, max_x, min_y, max_y = bounds
@@ -48,6 +74,23 @@ def step_movement(
 
         dist_center = math.hypot(unit.x - center[0], unit.y - center[1])
         outside_defend = defend_radius is not None and dist_center > defend_radius + 1e-9
+
+        # 方向命令优先级最高：沿指定方向直线前进，前方走廊有单位则停止前进
+        if unit.move_direction is not None and 0 <= unit.move_direction < len(directions):
+            dirx, diry = directions[unit.move_direction]
+            blocked = direction_block_distance > 0.0 and _direction_blocked(
+                unit, units, dirx, diry, direction_block_distance, direction_block_half_width
+            )
+            if blocked:
+                unit.move_target_x = None
+                unit.move_target_y = None
+                continue
+            step = unit.speed * dt
+            nx, ny = unit.x + dirx * step, unit.y + diry * step
+            unit.move_target_x = nx
+            unit.move_target_y = ny
+            updates[uid] = (nx, ny)
+            continue
 
         target = units.get(unit.current_target_id) if unit.current_target_id is not None else None
         if target is not None and target.alive:

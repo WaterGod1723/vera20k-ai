@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from .action import derive_status, target_legal
+from .action import derive_status, move_directions, target_legal
 from .combat import apply_shots, can_attack, collect_shots
 from .config import deep_get, resolve_warning_radius
 from .movement import step_movement
@@ -57,6 +57,9 @@ class Battlefield:
             Team.FRIENDLY: int(deep_get(cfg, "id_ranges.friendly_start", 1)),
             Team.ENEMY: int(deep_get(cfg, "id_ranges.enemy_start", 100001)),
         }
+        self.move_directions = tuple(move_directions(cfg))
+        self.direction_block_distance = float(deep_get(cfg, "action.direction_block_distance", 3.0))
+        self.direction_block_half_width = float(deep_get(cfg, "action.direction_block_half_width", 1.0))
 
     # ---------- 单位管理 ----------
     def create_unit(
@@ -153,6 +156,7 @@ class Battlefield:
             attacker.assigned_target_id = target_id
             attacker.current_target_id = target_id
             attacker.assigned_at = self.t
+            attacker.move_direction = None
             events.append(
                 {
                     "type": "command_accepted",
@@ -161,6 +165,30 @@ class Battlefield:
                     "switched": switched,
                     "cleared": cleared,
                 }
+            )
+        return events
+
+    def apply_direction_commands(self, commands: Sequence[Tuple[int, Optional[int]]]) -> List[Dict]:
+        """应用方向移动命令：direction=None 清除方向；设置方向会清除攻击目标（命令互斥）。"""
+        events: List[Dict] = []
+        for attacker_id, direction in commands:
+            attacker = self.units.get(attacker_id)
+            if attacker is None or not attacker.alive:
+                events.append({"type": "command_rejected", "attacker_id": attacker_id, "reason": "attacker_missing"})
+                continue
+            if attacker.category is not Category.MOBILE:
+                events.append({"type": "command_rejected", "attacker_id": attacker_id, "reason": "attacker_not_mobile"})
+                continue
+            if direction is not None and not (0 <= direction < len(self.move_directions)):
+                events.append({"type": "command_rejected", "attacker_id": attacker_id, "reason": "invalid_direction"})
+                continue
+            if direction is not None and attacker.current_target_id is not None:
+                attacker.assigned_target_id = None
+                attacker.current_target_id = None
+                attacker.last_switch_time = self.t
+            attacker.move_direction = direction
+            events.append(
+                {"type": "direction_accepted", "attacker_id": attacker_id, "direction": direction}
             )
         return events
 
@@ -202,6 +230,9 @@ class Battlefield:
             self.bounds,
             defend_radius=self.defend_radius,
             friendly_return_to_defend=bool(deep_get(self.cfg, "simulation.friendly_return_to_defend", False)),
+            directions=self.move_directions,
+            direction_block_distance=self.direction_block_distance,
+            direction_block_half_width=self.direction_block_half_width,
         )
 
         # 4) 开火与伤害（非移动射击单位本 tick 移动过则不开火，须停稳后射击）
@@ -226,6 +257,7 @@ class Battlefield:
             target = item["target"]
             target.assigned_target_id = None
             target.current_target_id = None
+            target.move_direction = None
 
         # 6) 区域归属与事件
         high_threat_threshold = self.high_threat_threshold

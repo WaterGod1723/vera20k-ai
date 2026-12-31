@@ -8,6 +8,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from environment.action import n_direction_actions
 from environment.config import deep_get
 from environment.observation import observation_dims
 
@@ -20,6 +21,7 @@ class EntityTransformerPolicyNet(nn.Module):
         dims = observation_dims(cfg)
         self.F = dims["max_friendly"]
         self.E = dims["max_enemy"]
+        self.n_dir = n_direction_actions(cfg)
         d = int(deep_get(cfg, "model.transformer.d_model", 96))
         heads = int(deep_get(cfg, "model.transformer.n_heads", 4))
         layers = int(deep_get(cfg, "model.transformer.n_layers", 2))
@@ -44,6 +46,8 @@ class EntityTransformerPolicyNet(nn.Module):
         self.q_head = nn.Linear(d, d)
         self.k_head = nn.Linear(d, d)
         self.noop_head = nn.Parameter(torch.zeros(d))
+        # 方向动作头：仅在配置启用方向动作时创建（旧权重无此参数，加载时允许缺失并按 0 初始化）
+        self.direction_head = nn.Linear(d, self.n_dir) if self.n_dir > 0 else None
         self.value_head = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
         self._init_params()
 
@@ -69,7 +73,10 @@ class EntityTransformerPolicyNet(nn.Module):
         scale = math.sqrt(self.d)
         attack_logits = torch.einsum("bfd,bed->bfe", q, k) / scale
         noop_logits = torch.einsum("bfd,d->bf", q, self.noop_head) / scale
-        logits = torch.cat([noop_logits.unsqueeze(-1), attack_logits], dim=-1)
+        parts = [noop_logits.unsqueeze(-1), attack_logits]
+        if self.direction_head is not None:
+            parts.append(self.direction_head(q))
+        logits = torch.cat(parts, dim=-1)
         logits = logits.masked_fill(~action_mask, NEG_INF)
 
         pooled = (out * token_mask.unsqueeze(-1).float()).sum(dim=1) / token_mask.sum(
@@ -85,10 +92,12 @@ class MLPPolicyNet(nn.Module):
         dims = observation_dims(cfg)
         self.F = dims["max_friendly"]
         self.E = dims["max_enemy"]
+        self.n_dir = n_direction_actions(cfg)
         hidden = int(deep_get(cfg, "model.mlp.hidden", 128))
+        self.n_actions = self.E + 1 + self.n_dir
         in_dim = self.F * dims["friendly_dim"] + self.E * dims["enemy_dim"] + dims["global_dim"]
         self.body = nn.Sequential(nn.Linear(in_dim, hidden), nn.GELU(), nn.Linear(hidden, hidden), nn.GELU())
-        self.actor = nn.Linear(hidden, self.F * (self.E + 1))
+        self.actor = nn.Linear(hidden, self.F * self.n_actions)
         self.critic = nn.Linear(hidden, 1)
 
     def forward(self, f, f_mask, e, e_mask, g, action_mask):
@@ -97,7 +106,7 @@ class MLPPolicyNet(nn.Module):
         e_masked = e * e_mask.unsqueeze(-1).float()
         x = torch.cat([f_masked.reshape(B, -1), e_masked.reshape(B, -1), g], dim=-1)
         h = self.body(x)
-        logits = self.actor(h).reshape(B, self.F, self.E + 1)
+        logits = self.actor(h).reshape(B, self.F, self.n_actions)
         logits = logits.masked_fill(~action_mask, NEG_INF)
         value = self.critic(h).squeeze(-1)
         return logits, value
@@ -232,6 +241,17 @@ class Policy:
 
     def load(self, path: str):
         payload = torch.load(path, map_location="cpu", weights_only=False)
-        self.net.load_state_dict(payload["state_dict"])
+        state = payload["state_dict"]
+        # 兼容不含方向动作头的旧权重（仅 transformer 支持；新增方向头保持初始化值）
+        missing, unexpected = self.net.load_state_dict(state, strict=False)
+        allowed_missing = set()
+        if isinstance(self.net, EntityTransformerPolicyNet) and self.net.direction_head is not None:
+            allowed_missing = {"direction_head.weight", "direction_head.bias"}
+        if unexpected or (set(missing) - allowed_missing):
+            raise RuntimeError(
+                "权重与当前动作空间不匹配: missing=%s unexpected=%s" % (sorted(missing), sorted(unexpected))
+            )
+        if set(missing) & allowed_missing:
+            print("[policy] 旧权重缺少方向动作头，已按初始化值补充: %s" % path, flush=True)
         self.net.to(self.device)
         return payload

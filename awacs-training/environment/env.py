@@ -9,7 +9,7 @@ import numpy as np
 from ai.reward import RewardCalculator
 from scheduler.decision_scheduler import DecisionScheduler
 
-from .action import decode_action, scripted_enemy_commands
+from .action import decode_action_commands, n_direction_actions, scripted_enemy_commands
 from .battlefield import Battlefield
 from .config import deep_get
 from .observation import build_observation, observation_dims
@@ -25,8 +25,9 @@ class BattlefieldEnv(gym.Env):
         self.cfg = cfg
         self.scenario_name = scenario_name
         self.dims = observation_dims(cfg)
+        self.n_directions = n_direction_actions(cfg)
         self.action_space = gym.spaces.MultiDiscrete(
-            np.full(self.dims["max_friendly"], self.dims["max_enemy"] + 1, dtype=np.int64)
+            np.full(self.dims["max_friendly"], self.dims["max_enemy"] + 1 + self.n_directions, dtype=np.int64)
         )
         self._seed_rng = np.random.default_rng(int(deep_get(cfg, "meta.seed", 42)))
         self.reward_calc = RewardCalculator(cfg)
@@ -96,20 +97,16 @@ class BattlefieldEnv(gym.Env):
         obs_prev = self.obs
         t_start = field.t
 
-        # 1) 解码 AI 命令并应用
+        # 1) 解码 AI 命令（目标分配 / 方向移动）并应用
         friendly_ids = obs_prev["friendly_ids"]
         enemy_ids = obs_prev["enemy_ids"]
-        commands = []
-        for i, fid in enumerate(friendly_ids):
-            if fid <= 0:
-                continue
-            idx = int(action[i])
-            if idx <= 0 or idx > len(enemy_ids):
-                commands.append((int(fid), None))
-                continue
-            tid = int(enemy_ids[idx - 1])
-            commands.append((int(fid), tid if tid > 0 else None))
-        cmd_events = field.apply_commands(commands)
+        friendly_slots = [field.units.get(int(fid)) for fid in friendly_ids]
+        enemy_slots = [field.units.get(int(eid)) if int(eid) > 0 else None for eid in enemy_ids]
+        target_commands, direction_commands = decode_action_commands(
+            action, friendly_slots, enemy_slots, self.n_directions
+        )
+        cmd_events = field.apply_commands(target_commands)
+        cmd_events.extend(field.apply_direction_commands(direction_commands))
         self._account_command_events(cmd_events)
 
         # 2) 推进模拟直到下一次决策或回合结束

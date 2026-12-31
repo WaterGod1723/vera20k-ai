@@ -96,6 +96,7 @@ awacs-training/
 ├── configs/warning_d7.yaml        # 预警圈口径 W24/D7，防御单位在防御圈内
 ├── configs/warning_d7_500k.yaml   # 同上，500k 步
 ├── configs/warning_real_500k.yaml # 预警圈 + 移动射击/回防等更真实机动规则，500k 步
+├── configs/warning_direction_500k.yaml # 同上，启用 8 方向移动动作与前方阻挡
 ├── tests/
 ├── train.py
 ├── evaluate.py
@@ -106,13 +107,13 @@ awacs-training/
 ## 设计要点
 
 - **观察空间**（`environment/observation.py`）：固定槽位 `max_friendly=12`、`max_enemy=12`。己方按 `id` 升序不截断（场景超限报错）；敌方按 `(威胁分降序, id 升序)` 截取前 12 个后按 `id` 排序入槽；被截断敌人不可分配。己方特征 12 维 + 5 兵种 one-hot，敌方特征 9 维 + 5 兵种 one-hot，全局特征 8 维（时间、区域/防区半径、数量比、高威胁存在、区域限制开关等）。
-- **动作空间**：`MultiDiscrete([max_enemy+1] * max_friendly)`，每个己方槽位选 `0=不分配` 或敌方槽位编号；解码器按当前步槽位映射转换成 `(attacker_id, target_id)`。切换冷却、同阵营/已死亡/攻击域不符/区域外/被截断目标都会被掩码屏蔽；环境再次校验并拒绝非法命令（计惩罚）。
+- **动作空间**：默认 `MultiDiscrete([max_enemy+1] * max_friendly)`，每个己方槽位选 `0=不分配` 或敌方槽位编号；解码器按当前步槽位映射转换成 `(attacker_id, target_id)`。配置 `action.move_directions_deg` 后每个单位还可选择方向移动动作，列 `max_enemy+1..max_enemy+D`（角度 0=+x 逆时针），列数变为 `max_enemy+1+D`；目标与方向命令互斥，选方向会清除攻击目标。方向移动优先于自动移动（追击、边打边撤/推进、回防等），每 tick 沿方向直线前进；若前方走廊（前向距离 `action.direction_block_distance`、横向半宽 `action.direction_block_half_width`）内存在任意存活单位（敌我均算，不含自身）则本 tick 停止前进，清除后自动恢复。切换冷却、同阵营/已死亡/攻击域不符/区域外/被截断目标都会被掩码屏蔽；环境再次校验并拒绝非法命令（计惩罚）。
 - **移动与射击**：开火本身不占用移动时间（每 tick 冷却→目标校验→移动→开火，冷却只限制开火频率）。兵种模板可选 `fire_on_move: true/false`：为 true 的单位（tank/anti_air/infantry/aircraft）可在移动中开火；为 false（artillery）的单位本 tick 移动过则停火，须停稳后射击。`fire_on_move` 的防守单位在射程内且位于防御圈外时会边打边退回防御圈；`simulation.friendly_return_to_defend: true` 时，无目标的己方单位回防至防御圈内待命。
 - **预警圈 / 防御圈**：`command_area.warning_radius` 是探测与目标可分配边界，`command_area.defend_radius` 是突破判负红线；约束 `warning_radius > defend_radius`，显式配置时还会校验「防御单位出生在防御圈内、敌人从预警圈外进入」。`warning_radius` 缺省时沿用 `command_area.radius`（旧行为不变）。示例见 `configs/warning_d7.yaml`（W24 / D7 / 己方 5~6.5 / 敌方 26~30）。
 - **目标范围与攻防初始状态**：`command_area.target_zone` 支持 `inside`（只能打预警圈内的敌人，默认）、`buffer`（预警圈 + `target_buffer` 缓冲）、`all`（全图可打）。用 `python3 evaluation/advantage_test.py` 在镜像场景（`mirror_tank` / `mirror_mixed`，双方兵力完全相同）下做初始攻防优势对照，结果见 `runs/advantage_test.json`：`inside` 口径下防守方胜率约 0.37（镜像坦克）、放开范围后约 0.63。
 - **决策调度**：周期 2s、战略 10s、事件触发（新敌进入、高威胁出现、己方死亡、目标丢失等）带 0.5s 合并冷却；所有参数在配置里。模拟步长 0.1s，互不混淆。
 - **敌方行为**：第一版脚本敌人（每 2s 重新选择最近的可攻击己方单位；无目标时自动向防守中心推进），对应 `docs/对抗训练架构.md` 的第 1 阶段；后续对手池/自博弈可在 env 上替换对手策略。
-- **网络**：实体集合 Transformer（己方/敌方/全局 token 自注意力，2 层、d=96、4 头），每个己方槽位 query 与敌方槽位 key 做内积得到目标 logits（含 no-op 列），掩码后按槽位独立采样；价值头对带 mask 的 token 均值池化。同目录保留 MLP 基线（`--policy mlp`）用于对照。
+- **网络**：实体集合 Transformer（己方/敌方/全局 token 自注意力，2 层、d=96、4 头），每个己方槽位 query 与敌方槽位 key 做内积得到目标 logits（含 no-op 列），掩码后按槽位独立采样；启用方向动作时额外用 `direction_head` 从 query 生成方向 logits（旧权重缺少该头时加载会用初始化值补齐）。价值头对带 mask 的 token 均值池化。同目录保留 MLP 基线（`--policy mlp`）用于对照（MLP 启用方向动作后与旧权重不兼容）。
 - **奖励**：击杀、高威胁击杀、己方/防守损失、突破、无效命令、无谓切换、时间惩罚、胜负终局奖励，全部在 `reward` 配置段，默认除以 30 归一化。
 - **场景**：9 个固定预设（坦克对坦克、防空混编对空、己方/敌方数量优势、多方向、火炮优先、损失后残余、镜像坦克、镜像混编）+ `random` 随机编制；种子固定即可复现。
 

@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import torch
 
+from .action import move_directions
 from .config import deep_get, resolve_warning_radius
 from .observation import observation_dims, select_slots
 from .scenario import generate_scenario
@@ -151,6 +152,19 @@ class TorchBattlefieldEnv:
         self.fire_on_move = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.assigned = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
         self.current = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
+        self.dir_index = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
+        self.move_dirs = tuple(move_directions(cfg))
+        self.n_dir = len(self.move_dirs)
+        self.direction_block_distance = float(deep_get(cfg, "action.direction_block_distance", 3.0))
+        self.direction_block_half_width = float(deep_get(cfg, "action.direction_block_half_width", 1.0))
+        self.dir_eps = 1e-9 if self.dtype == torch.float64 else 1e-5
+        if self.n_dir:
+            self.dir_x = torch.tensor([v[0] for v in self.move_dirs], dtype=self.dtype, device=self.device)
+            self.dir_y = torch.tensor([v[1] for v in self.move_dirs], dtype=self.dtype, device=self.device)
+        else:
+            self.dir_x = torch.zeros(0, dtype=self.dtype, device=self.device)
+            self.dir_y = torch.zeros(0, dtype=self.dtype, device=self.device)
+        self._eye_mask = torch.eye(self.N, dtype=torch.bool, device=self.device).unsqueeze(0)
         self.switch_count = z(self.N)
         self.last_switch_time = torch.full((self.B, self.N), -1.0, dtype=self.dtype, device=self.device)
         self.area_state = torch.zeros(self.B, self.N, dtype=torch.long, device=self.device)  # 0 OUT,1 IN,2 LEFT
@@ -260,6 +274,7 @@ class TorchBattlefieldEnv:
         self.targetable[idx] = True
         self.assigned[idx] = -1
         self.current[idx] = -1
+        self.dir_index[idx] = -1
         self.switch_count[idx] = 0.0
         self.last_switch_time[idx] = -1.0
         self.area_state[idx] = to(area_state, torch.long)
@@ -383,6 +398,7 @@ class TorchBattlefieldEnv:
         attacking = has_target & (dist_tgt <= self.attack_range + self.fire_eps)
         enemy_adv = self.enemy_slot.unsqueeze(0) & (~has_target) & (self.speed > 0) & self.enemy_advance
         moving = moving | enemy_adv
+        moving = moving | ((self.dir_index >= 0) & (self.speed > 0))
 
         switch_cd = max(1e-9, self.switch_cooldown)
         sw_ratio = torch.where(
@@ -515,9 +531,11 @@ class TorchBattlefieldEnv:
         switch_blocked = cooldown_active.unsqueeze(2) & (~same_as_assigned) & (~(upgrade_ok | (~cur_valid.unsqueeze(2))))
 
         legal_pairs = base & (~switch_blocked)
-        mask = torch.zeros(B, own_cap, opp_cap + 1, dtype=torch.bool, device=dev)
+        mask = torch.zeros(B, own_cap, opp_cap + 1 + self.n_dir, dtype=torch.bool, device=dev)
         mask[:, :, 0] = attacker_alive
-        mask[:, :, 1:] = legal_pairs
+        mask[:, :, 1 : opp_cap + 1] = legal_pairs
+        if self.n_dir:
+            mask[:, :, opp_cap + 1 :] = attacker_alive.unsqueeze(-1)
         return mask
 
     # ------------------------------------------------------------------ 命令应用
@@ -624,30 +642,40 @@ class TorchBattlefieldEnv:
         actions = actions.to(dev).long()
         own_cap = own_map.shape[1]
         opp_cap = opp_map.shape[1]
-        a_idx = actions.clamp(min=0, max=opp_cap)
+        n_actions = opp_cap + 1 + self.n_dir
+        a_idx = actions.clamp(min=0, max=n_actions - 1)
         row_valid = own_mask
         chosen_legal = torch.gather(action_mask, 2, a_idx.unsqueeze(-1)).squeeze(-1)
         rejected = row_valid & (~chosen_legal)
-        opp_cols = (a_idx - 1).clamp(min=0)
+        is_dir = a_idx > opp_cap
+        opp_cols = (a_idx - 1).clamp(min=0, max=max(0, opp_cap - 1))
         target_unit_slot = torch.gather(opp_map, 1, opp_cols)
-        target_unit_slot = torch.where(a_idx == 0, torch.full_like(target_unit_slot, -1), target_unit_slot)
+        target_unit_slot = torch.where(
+            (a_idx == 0) | is_dir, torch.full_like(target_unit_slot, -1), target_unit_slot
+        )
         accept = row_valid & chosen_legal
         unit_slots = own_map
         prev = torch.gather(self.assigned, 1, unit_slots)
         tgt = torch.where(accept, target_unit_slot, prev)
         switched = accept & (prev >= 0) & (tgt >= 0) & (prev != tgt)
         changed = prev != tgt
+        prev_dir = torch.gather(self.dir_index, 1, unit_slots)
+        dir_idx = (a_idx - opp_cap - 1).clamp(min=0, max=max(0, self.n_dir - 1))
+        dir_cmd = torch.where(is_dir, dir_idx, torch.full_like(dir_idx, -1))
+        dir_new = torch.where(accept, dir_cmd, prev_dir)
         rows = self.env_ids.unsqueeze(1).expand(B, own_cap)[row_valid]
         cols = unit_slots[row_valid]
         tgt_v = tgt[row_valid]
         changed_flat = (changed & row_valid)[row_valid]
+        dir_v = dir_new[row_valid]
         if rows.numel() > 0:
             self.assigned[rows, cols] = tgt_v
             self.current[rows, cols] = tgt_v
+            self.dir_index[rows, cols] = dir_v
             self.switch_count[rows, cols] = self.switch_count[rows, cols] + (switched & row_valid)[row_valid].float()
             lst_old = self.last_switch_time[rows, cols]
             self.last_switch_time[rows, cols] = torch.where(changed_flat, self.t[rows], lst_old)
-        invalid_sw = rejected & (a_idx > 0)
+        invalid_sw = rejected & (a_idx > 0) & (~is_dir)
         penalty = r_switch_pen * switched.float().sum(dim=1)
         penalty = penalty + r_inv * rejected.float().sum(dim=1)
         penalty = penalty + (r_inv_switch - r_inv) * invalid_sw.float().sum(dim=1)
@@ -854,6 +882,33 @@ class TorchBattlefieldEnv:
         step_push = torch.minimum(self.speed * self.dt, dist_c)
         move_push = can_move & want_push
 
+        # 4e) 显式方向命令：优先于其他移动；前方走廊内存在任意存活单位（敌我均算）则停止前进
+        dir_active = (self.dir_index >= 0) & can_move
+        if self.n_dir > 0:
+            di = self.dir_index.clamp(min=0, max=self.n_dir - 1)
+            ux = torch.gather(self.dir_x.unsqueeze(0).expand(B, -1), 1, di)
+            uy = torch.gather(self.dir_y.unsqueeze(0).expand(B, -1), 1, di)
+            ox = self.x.unsqueeze(1) - self.x.unsqueeze(2)  # [i,j] = x_j - x_i
+            oy = self.y.unsqueeze(1) - self.y.unsqueeze(2)
+            ux2 = ux.unsqueeze(2)
+            uy2 = uy.unsqueeze(2)
+            forward = ox * ux2 + oy * uy2
+            lateral = torch.abs(-ox * uy2 + oy * ux2)
+            other_alive = alive.unsqueeze(1) & (~self._eye_mask)
+            in_corridor = other_alive & (forward >= -self.dir_eps) & (
+                forward <= self.direction_block_distance + self.dir_eps
+            ) & (lateral <= self.direction_block_half_width + self.dir_eps)
+            blocked = (in_corridor & (self.direction_block_distance > 0.0)).any(dim=2)
+            move_dir = dir_active & (~blocked)
+            dir_nx = self.x + ux * self.speed * self.dt
+            dir_ny = self.y + uy * self.speed * self.dt
+        else:
+            ux = uy = None
+            blocked = torch.zeros_like(dir_active)
+            move_dir = torch.zeros_like(dir_active)
+            dir_nx = self.x
+            dir_ny = self.y
+
         nx = torch.where(
             move_t,
             self.x + dir_x * step_t,
@@ -880,9 +935,16 @@ class TorchBattlefieldEnv:
                 ),
             ),
         )
+        nx = torch.where(move_dir, dir_nx, nx)
+        ny = torch.where(move_dir, dir_ny, ny)
         nx = nx.clamp(min=self.min_x, max=self.max_x)
         ny = ny.clamp(min=self.min_y, max=self.max_y)
-        moved = (move_t | move_a | move_fb | move_push) & act2
+        dir_changed = torch.abs(nx - self.x) > 1e-12
+        dir_changed = dir_changed | (torch.abs(ny - self.y) > 1e-12)
+        moved = (
+            ((move_t | move_a | move_fb | move_push) & (~dir_active))
+            | (move_dir & dir_changed)
+        ) & act2
         self.x = torch.where(moved, nx, self.x)
         self.y = torch.where(moved, ny, self.y)
 
@@ -927,6 +989,7 @@ class TorchBattlefieldEnv:
         # 死亡清理
         self.assigned = torch.where(died, torch.full_like(self.assigned, -1), self.assigned)
         self.current = torch.where(died, torch.full_like(self.current, -1), self.current)
+        self.dir_index = torch.where(died, torch.full_like(self.dir_index, -1), self.dir_index)
 
         # 死亡奖励：threat 采用 hp=0 后的值（与 CPU 一致）
         thr_after = self._threat(self.hp, self.max_hp, self.type_idx)

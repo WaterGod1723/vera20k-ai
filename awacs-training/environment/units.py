@@ -122,6 +122,7 @@ class Unit:
     assigned_target_id: Optional[int] = None
     assigned_at: Optional[float] = None
     current_target_id: Optional[int] = None
+    move_direction: Optional[int] = None
     target_switch_count: int = 0
     last_switch_time: Optional[float] = None
     area_state: AreaState = AreaState.OUTSIDE
@@ -176,6 +177,7 @@ def snapshot(unit: Unit, specs: Dict[str, UnitTypeSpec]) -> Dict:
         "assigned_target_id": unit.assigned_target_id,
         "assigned_at": unit.assigned_at,
         "current_target_id": unit.current_target_id,
+        "move_direction": unit.move_direction,
         "target_switch_count": unit.target_switch_count,
         "last_switch_time": unit.last_switch_time,
         "area_state": unit.area_state.value,
