@@ -1,0 +1,16 @@
+config=configs/defender_direction_500k.yaml hash=3fdba848b6191a6a policy=transformer steps=500000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/warning_defender_direction_500k
+[backend=torch] device=cpu dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[policy] 旧权重缺少方向动作头，已按初始化值补充: runs/warning_real_3m/model.pt
+[torch_trainer] loaded init model: runs/warning_real_3m/model.pt (steps=None)
+[torch_trainer] controlled_team=FRIENDLY opponent=runs/warning_attacker_direction_500k/model.pt deterministic=False directions=True
+[torch iter   1/61] steps=  8192 return= -1.651 win=0.00 eps=755 pi=0.0492 vf=0.1816 ent=6.568 719 samples/s (11.4s)
+[torch iter  10/61] steps= 81920 return= -1.657 win=0.00 eps=760 pi=-0.0030 vf=0.0140 ent=7.114 781 samples/s (104.9s)
+[torch iter  20/61] steps=163840 return= -1.635 win=0.00 eps=742 pi=-0.0141 vf=0.0153 ent=7.550 671 samples/s (244.1s)
+[torch iter  30/61] steps=245760 return= -1.612 win=0.00 eps=727 pi=-0.0111 vf=0.0460 ent=7.104 634 samples/s (387.8s)
+[torch iter  40/61] steps=327680 return= -1.581 win=0.00 eps=690 pi=-0.0169 vf=0.0500 ent=6.684 536 samples/s (611.4s)
+[torch iter  50/61] steps=409600 return= -1.586 win=0.00 eps=628 pi=-0.0182 vf=0.0755 ent=6.453 474 samples/s (864.5s)
+[torch iter  60/61] steps=491520 return= -1.559 win=0.01 eps=641 pi=-0.0169 vf=0.0828 ent=6.209 431 samples/s (1140.0s)
+[torch iter  61/61] steps=499712 return= -1.561 win=0.00 eps=651 pi=-0.0158 vf=0.0724 ent=6.024 434 samples/s (1151.3s)
+done: {"iterations": 61, "steps_per_iter": 8192, "total_timesteps": 499712, "elapsed_sec": 1151.34, "samples_per_sec": 434.0, "config_hash": "3fdba848b6191a6a"}

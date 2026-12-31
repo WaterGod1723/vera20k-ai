@@ -1,0 +1,194 @@
+# 防守方方向动作训练配置：己方同样启用 8 方向移动动作与前方阻挡，对阵冻结的方向动作攻击策略，从 3M 防守权重热启动。
+meta:
+  config_version: 1
+  observation_schema_version: 1
+
+simulation:
+  dt: 0.1
+  max_time: 120.0
+  pos_scale: 30.0
+  speed_scale: 3.0
+  range_scale: 10.0
+  damage_scale: 30.0
+  threat_scale: 5.0
+  # 无目标的敌方单位是否自动朝防守中心推进（脚本敌人行为）
+  enemy_advance: true    # 敌方无目标时向中心推进
+  friendly_return_to_defend: true   # 己方无目标时回到防御圈内待命
+
+battlefield:
+  min_x: -30.0
+  max_x: 30.0
+  min_y: -30.0
+  max_y: 30.0
+
+command_area:
+  center_x: 0.0
+  center_y: 0.0
+  radius: 20.0
+  warning_radius: 24.0
+  defend_radius: 7.0
+  defend_target_hp: 100.0
+  # 目标可选范围：inside=仅指挥区域内；buffer=区域+target_buffer 缓冲；all=全图
+  target_zone: inside
+  target_buffer: 8.0
+
+decision:
+  decision_interval: 2.0
+  strategic_interval: 10.0
+  switch_cooldown: 3.0
+  event_cooldown: 0.5
+  upgrade_threshold: 1.5
+  high_threat_event_threshold: 4.0
+  trigger_events: [enemy_entered, enemy_high_threat, friendly_died, target_lost]
+
+action:
+  max_friendly_slots: 12
+  max_enemy_slots: 12
+  # 方向移动动作（角度：0=+x，逆时针）；敌我双方使用相同动作空间，目标分配与方向移动互斥
+  move_directions_deg: [0, 45, 90, 135, 180, 225, 270, 315]
+  # 方向前进时前方走廊（前向距离 / 横向半宽）内存在任意存活单位（敌我均算）则本 tick 停止前进
+  direction_block_distance: 3.0
+  direction_block_half_width: 1.0
+
+id_ranges:
+  friendly_start: 1
+  enemy_start: 100001
+
+reward:
+  enemy_kill: 10.0
+  high_threat_kill_bonus: 5.0
+  friendly_loss: -10.0
+  breakthrough: -20.0
+  defend_fail: -30.0
+  invalid_command: -1.0
+  invalid_switch: -1.0
+  switch_penalty: -0.5
+  time_penalty_per_second: -0.02
+  win_bonus: 20.0
+  lose_penalty: -20.0
+  normalize: true
+  normalize_scale: 30.0
+
+scenario:
+  names: [tank_vs_tank, mixed_aa_vs_air, friendly_advantage, enemy_advantage, multi_direction, artillery_priority, after_losses, mirror_tank, mirror_mixed, random]
+  friendly_range: [2, 8]
+  enemy_range: [2, 8]
+  hp_scale_range: [0.8, 1.2]
+  speed_scale_range: [0.9, 1.1]
+  damage_scale_range: [0.9, 1.1]
+  friendly_spawn_radius: [5.0, 6.5]
+  enemy_distance_range: [26.0, 30.0]
+
+training:
+  policy: transformer
+  # 控制阵营：FRIENDLY=训练防守方（默认），ENEMY=训练攻击方（敌方）
+  controlled_team: FRIENDLY
+  # 防守方训练时由冻结的攻击策略控制敌方
+  opponent_policy: true
+  opponent_model: runs/warning_attacker_direction_500k/model.pt
+  opponent_deterministic: false
+  # 从 3M 防守权重热启动（只加载网络参数）
+  init_model: runs/warning_real_3m/model.pt
+  # 模拟后端：cpu=Python 模拟器（默认），torch=PyTorch 张量向量化模拟器
+  sim_backend: torch
+  # cpu | cuda | mps | auto；小网络下 CPU 通常最快，见 README 说明
+  device: cpu
+  torch:
+    device: cpu        # 向量化后端设备：cpu | cuda | mps
+    dtype: float32     # float32 | float64（float64 仅 CPU，用于精确对照）
+    compile: false     # 尝试 torch.compile
+    amp: false         # 仅 CUDA，bf16 混合精度
+  total_timesteps: 500000
+  num_envs: 512
+  rollout_steps: 16
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_coef: 0.2
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  lr: 0.0003
+  lr_anneal: true
+  update_epochs: 4
+  minibatch_size: 512
+  seed: 42
+  log_interval: 10
+  save_interval: 20
+  out_dir: runs/warning_defender_direction_500k
+
+model:
+  transformer:
+    d_model: 96
+    n_heads: 4
+    n_layers: 2
+    ff_dim: 192
+    dropout: 0.0
+  mlp:
+    hidden: 128
+
+unit_types:
+  tank:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 120.0
+    speed: 1.2
+    attack_range: 5.0
+    damage: 15.0
+    attack_cooldown: 1.5
+    attackable_domains: [GROUND]
+    threat: 3.0
+    radius: 0.0
+    fire_on_move: true
+  anti_air:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY]
+    max_hp: 70.0
+    speed: 1.0
+    attack_range: 6.0
+    damage: 20.0
+    attack_cooldown: 1.2
+    attackable_domains: [AIR]
+    threat: 2.0
+    radius: 0.0
+    fire_on_move: true
+  infantry:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 45.0
+    speed: 1.6
+    attack_range: 3.0
+    damage: 6.0
+    attack_cooldown: 0.8
+    attackable_domains: [GROUND]
+    threat: 1.0
+    radius: 0.0
+    fire_on_move: true
+  artillery:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 60.0
+    speed: 0.7
+    attack_range: 9.0
+    damage: 25.0
+    attack_cooldown: 2.5
+    attackable_domains: [GROUND]
+    threat: 5.0
+    radius: 0.0
+    fire_on_move: false
+  aircraft:
+    domain: AIR
+    category: MOBILE
+    allowed_teams: [ENEMY]
+    max_hp: 80.0
+    speed: 2.5
+    attack_range: 4.0
+    damage: 14.0
+    attack_cooldown: 1.2
+    attackable_domains: [GROUND]
+    threat: 4.0
+    radius: 0.0
+    fire_on_move: true

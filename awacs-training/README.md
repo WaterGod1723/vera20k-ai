@@ -62,6 +62,19 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_real_500k.yaml
     --out runs/warning_defender_500k/eval.json
 ```
 
+方向动作对敌我双方一致：`configs/defender_direction_500k.yaml` 为防守方启用与攻击方相同的 8 方向移动动作与前方阻挡，对手为冻结的方向动作攻击策略 `runs/warning_attacker_direction_500k/model.pt`。冻结的旧权重没有方向动作头时自动屏蔽方向列，新训练策略允许方向动作。
+
+```bash
+# 训练带方向动作的防守方
+python3 train.py --config configs/defender_direction_500k.yaml --out runs/warning_defender_direction_500k
+
+# 评估带方向动作的防守方对阵方向动作攻击策略
+python3 evaluation/evaluate_attacker.py --config configs/defender_direction_500k.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_direction_500k/model.pt \
+    --opponent runs/warning_attacker_direction_500k/model.pt --episodes 50 \
+    --out runs/warning_defender_direction_500k/eval.json
+```
+
 ## 目录
 
 ```text
@@ -97,6 +110,7 @@ awacs-training/
 ├── configs/warning_d7_500k.yaml   # 同上，500k 步
 ├── configs/warning_real_500k.yaml # 预警圈 + 移动射击/回防等更真实机动规则，500k 步
 ├── configs/warning_direction_500k.yaml # 同上，启用 8 方向移动动作与前方阻挡
+├── configs/defender_direction_500k.yaml # 防守方启用 8 方向移动动作，对阵方向动作攻击策略
 ├── tests/
 ├── train.py
 ├── evaluate.py

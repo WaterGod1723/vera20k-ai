@@ -175,6 +175,48 @@ class TestDirectionMovement(unittest.TestCase):
             out = reloaded.act_tensors(batch, deterministic=True, allow_directions=True)
             self.assertEqual(tuple(out["actions"].shape), (1, policy.F))
 
+    def test_defender_mode_direction_actions(self):
+        cfg = direction_cfg()
+        cfg["action"]["direction_block_distance"] = 0.0
+        cfg["training"]["controlled_team"] = "FRIENDLY"
+        cfg["training"]["opponent_policy"] = True
+        env = TorchBattlefieldEnv(cfg, 2, device="cpu", scenario_name="tank_vs_tank", seed=7)
+        obs = env.reset(seeds=[7, 8])
+        self.assertEqual(obs["action_mask"].shape, (2, env.F, env.E + 1 + env.n_dir))
+        self.assertEqual(env.opp_obs["action_mask"].shape, (2, env.E, env.F + 1 + env.n_dir))
+        actions = torch.zeros(2, env.F, dtype=torch.long)
+        actions[0, 0] = env.E + 1 + 1  # 己方槽位 0 向 +y 移动
+        opp_actions = torch.zeros(2, env.E, dtype=torch.long)
+        y0 = env.y[0, 0].item()
+        env.step(actions, opponent_actions=opp_actions)
+        self.assertGreater(env.y[0, 0].item(), y0)
+
+    def test_defender_direction_trainer_smoke(self):
+        from ai.torch_trainer import TorchPPOTrainer
+        cfg = direction_cfg()
+        cfg["training"]["controlled_team"] = "FRIENDLY"
+        cfg["training"]["opponent_policy"] = True
+        cfg["training"]["device"] = "cpu"
+        cfg["training"]["torch"]["device"] = "cpu"
+        cfg["training"]["num_envs"] = 2
+        cfg["training"]["rollout_steps"] = 2
+        cfg["training"]["total_timesteps"] = 4
+        cfg["training"]["minibatch_size"] = 4
+        cfg["training"]["update_epochs"] = 1
+        with tempfile.TemporaryDirectory() as tmp:
+            opp = Policy(cfg)
+            opp_path = os.path.join(tmp, "opp.pt")
+            opp.save(opp_path)
+            cfg["training"]["opponent_model"] = opp_path
+            trainer = TorchPPOTrainer(cfg, tmp)
+            summary = trainer.train()
+            self.assertFalse(trainer.env.controlled_enemy)
+            self.assertTrue(trainer.env.policy_opponent)
+            self.assertTrue(trainer.opponent_allow_directions)
+            self.assertTrue(trainer.opponent_policy.direction_head_loaded)
+            self.assertEqual(trainer.policy.net.direction_head.out_features, 4)
+            self.assertEqual(summary["iterations"], 1)
+
     def test_direction_trainer_smoke(self):
         from ai.torch_trainer import TorchPPOTrainer
         cfg = direction_cfg()
