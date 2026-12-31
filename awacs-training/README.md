@@ -233,7 +233,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20，攻击方固定从东侧弧线出生），默认对局为 `warning_attacker_shaped20_v7_fixed_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20，攻击方固定从东侧弧线出生），默认对局为 `warning_attacker_shaped20_v7_fixed_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速；单位圆形以阵营色填充，外圈边框按兵种着色（`tank` 黄、`anti_air` 青、`infantry` 绿、`artillery` 紫、`aircraft` 橙）。
 
 页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 

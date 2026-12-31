@@ -369,6 +369,13 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
     <div class="legend">
       <span><span class="dot" style="background:var(--primary)"></span>己方单位</span>
       <span><span class="dot" style="background:var(--enemy)"></span>敌方单位</span>
+      <span>兵种描边：
+        <span class="dot" style="background:transparent;border:2px solid #f2c94c"></span>tank
+        <span class="dot" style="background:transparent;border:2px solid #56ccf2"></span>anti_air
+        <span class="dot" style="background:transparent;border:2px solid #6fcf97"></span>infantry
+        <span class="dot" style="background:transparent;border:2px solid #bb6bd9"></span>artillery
+        <span class="dot" style="background:transparent;border:2px solid #f2994a"></span>aircraft
+      </span>
       <span><span class="sq" style="background:var(--defend)"></span>中心保护对象</span>
       <span><span class="sq" style="background:#c98a2e"></span>次级保护目标（不影响胜负）</span>
       <span><span class="line" style="background:var(--primary)"></span>己方目标线</span>
@@ -385,6 +392,20 @@ const W = cv.width, H = cv.height, pad = 44;
 let P = null, frames = [], units = [], R = null, dirs = [];
 let playing = false, idx = 0, speed = 4, timer = null;
 const speeds = [1, 2, 4, 8, 16];
+const TYPE_BORDER = {
+  tank: '#f2c94c',
+  anti_air: '#56ccf2',
+  infantry: '#6fcf97',
+  artillery: '#bb6bd9',
+  aircraft: '#f2994a',
+};
+const TYPE_BORDER_FALLBACK = ['#f2c94c', '#56ccf2', '#6fcf97', '#bb6bd9', '#f2994a'];
+function typeBorder(type) {
+  if (TYPE_BORDER[type]) return TYPE_BORDER[type];
+  let h = 0;
+  for (const ch of String(type || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TYPE_BORDER_FALLBACK[h % TYPE_BORDER_FALLBACK.length];
+}
 
 function sx(v, minX, maxX) { return pad + (v - minX) / (maxX - minX) * (W - 2 * pad); }
 function sy(v, minY, maxY) { return H - pad - (v - minY) / (maxY - minY) * (H - 2 * pad); }
@@ -433,7 +454,7 @@ function drawFrame(i) {
       const col = m.team === 'FRIENDLY' ? '#4c8bf5' : '#e5534b';
       ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2);
       ctx.fillStyle = col; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.strokeStyle = typeBorder(m.type); ctx.lineWidth = 2.5; ctx.stroke();
       ctx.fillStyle = '#e6e9ef'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(m.type, x, y + 24);
     }

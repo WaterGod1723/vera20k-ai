@@ -126,6 +126,9 @@ class TestReplayWeb(unittest.TestCase):
             with urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=10) as resp:
                 html = resp.read().decode("utf-8")
             self.assertIn("AWACS 模拟对局", html)
+            self.assertIn("兵种描边", html)
+            self.assertIn("typeBorder", html)
+            self.assertIn("#f2c94c", html)
             with urllib.request.urlopen("http://127.0.0.1:%d/api/options" % port, timeout=10) as resp:
                 opts = json.loads(resp.read().decode("utf-8"))
             self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
