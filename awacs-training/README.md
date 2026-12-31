@@ -105,21 +105,37 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_objective_500k
 
 评估列：`att_win` 攻击方击毁保护对象；`def_win` 防守方全歼攻击方或超时；`att_wipe` 攻击方全灭；`timeout` 超时；`breakthr` 对局中出现过敌方进入防御圈；`prot_hp` 保护对象平均剩余血量；`kills/lost` 为防守方/攻击方单位的平均损失。
 
-### 防守方奖励塑形（v2）
+### 攻击方奖励塑形（v2）与防守方奖励塑形（v2/v3）
 
-v1 新规则防守权重在对抗训练中大量选择方向移动动作（会清空攻击目标），出现频繁放弃射击、贴着保护对象被阻挡的问题。`configs/defender_objective_500k.yaml` 基础配置上增加两项可配置奖励（默认 0，不影响旧行为）：
+攻击方 v1（`warning_attacker_objective_500k`）与防守方 v1 都存在大量选择方向移动动作（会清空攻击目标）的问题。在基础配置上增加两项可配置奖励（默认 0，不影响旧行为）：
 
 - `reward.damage_dealt`：己方视野内对敌方造成的每点有效伤害奖励（溢出伤害不计），鼓励持续射击和集火。
 - `reward.direction_command`：每次成功设置方向移动命令的奖励（负值为成本），抑制用方向动作替代目标分配。
 
 ```bash
-# 防守方 v2（1M 步）：伤害塑形 + 方向命令成本，对阵新规则攻击策略
+# 攻击方 v2（1M 步）：伤害塑形 + 方向命令成本，对阵防守方 v2
+python3 train.py --config configs/attacker_shaped_1m.yaml --out runs/warning_attacker_shaped_1m
+python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped_1m.yaml \
+    --model runs/warning_attacker_shaped_1m/model.pt \
+    --opponent runs/warning_defender_shaped_1m/model.pt --episodes 50 \
+    --out runs/warning_attacker_shaped_1m/eval.json
+
+# 防守方 v2（1M 步）：伤害塑形 + 方向命令成本，对阵攻击方 v1
 python3 train.py --config configs/defender_shaped_1m.yaml --out runs/warning_defender_shaped_1m
 python3 evaluation/evaluate_attacker.py --config configs/defender_shaped_1m.yaml \
     --policy-team FRIENDLY --model runs/warning_defender_shaped_1m/model.pt \
     --opponent runs/warning_attacker_objective_500k/model.pt --episodes 50 \
     --out runs/warning_defender_shaped_1m/eval.json
+
+# 防守方 v3（1M 步）：对阵攻击方 v2
+python3 train.py --config configs/defender_shaped_v3_1m.yaml --out runs/warning_defender_shaped_v3_1m
+python3 evaluation/evaluate_attacker.py --config configs/defender_shaped_v3_1m.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_shaped_v3_1m/model.pt \
+    --opponent runs/warning_attacker_shaped_1m/model.pt --episodes 50 \
+    --out runs/warning_defender_shaped_v3_1m/eval.json
 ```
+
+已训练结果：攻击方 v2 对防守方 v2 500 局攻击方胜率 **0.792**；防守方 v2 对攻击方 v1 500 局防守胜率 **0.676**；防守方 v3 对攻击方 v2 500 局防守胜率 **0.510**（攻击方 0.490）。
 
 评估时如需关闭方向动作对比，可在 `Policy.act_tensors(..., allow_directions=False)` 中屏蔽方向列（已加载旧/新权重均支持）。
 
@@ -132,7 +148,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），默认防守方为 `warning_defender_shaped_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），默认对局为 `warning_attacker_shaped_1m` vs `warning_defender_shaped_v3_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
 ## 目录
 
@@ -174,6 +190,8 @@ awacs-training/
 ├── configs/attacker_objective_500k.yaml # 新规则（中心保护对象/超时判防守胜/突破不判负）攻击方
 ├── configs/defender_objective_500k.yaml # 新规则防守方
 ├── configs/defender_shaped_1m.yaml # 新规则防守方 v2：伤害塑形 + 方向命令成本
+├── configs/attacker_shaped_1m.yaml # 新规则攻击方 v2：伤害塑形 + 方向命令成本
+├── configs/defender_shaped_v3_1m.yaml # 新规则防守方 v3：对阵攻击方 v2
 ├── tests/
 ├── train.py
 ├── evaluate.py
