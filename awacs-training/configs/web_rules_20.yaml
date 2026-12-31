@@ -31,7 +31,8 @@ command_area:
   defend_radius: 7.0
   # 中心保护对象：unit_types 中的建筑类型名；留空不生成保护对象（旧规则兼容）
   protected_target_type: protected_target
-  defend_target_hp: 100.0
+  # 20 单位规则：1000 HP，避免 20 个攻击单位集火瞬间摧毁中心目标
+  defend_target_hp: 1000.0
   # 预警圈内随机次级被保护固定目标（1~5 个），不影响胜负；丢失时惩罚防守方、奖励攻击方
   secondary_target_type: secondary_target
   secondary_target_count_range: [1, 5]
