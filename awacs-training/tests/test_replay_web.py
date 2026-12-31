@@ -27,7 +27,7 @@ class TestReplayWeb(unittest.TestCase):
         self.assertIn("warning_defender_objective_500k", deff)
         self.assertIn("warning_defender_shaped_1m", deff)
         self.assertIn("warning_defender_shaped_v3_1m", deff)
-        self.assertIn("warning_attacker_shaped20_v6_500k", atk)
+        self.assertIn("warning_attacker_shaped20_v7_fixed_500k", atk)
         self.assertIn("warning_defender_shaped20_v7_1m", deff)
         self.assertTrue(atk.isdisjoint(deff))
 
@@ -130,7 +130,7 @@ class TestReplayWeb(unittest.TestCase):
                 opts = json.loads(resp.read().decode("utf-8"))
             self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
             self.assertIn("mirror_mixed", opts["scenarios"])
-            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped20_v6_500k")
+            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped20_v7_fixed_500k")
             self.assertEqual(opts["default_defender"], "warning_defender_shaped20_v7_1m")
             self.assertEqual(opts["max_units"], {"attacker": 20, "defender": 20})
             self.assertIn("全歼防守方机动单位", opts["rules"])

@@ -1,0 +1,17 @@
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+scenario                eps att_win def_win att_wipe timeout breakthr prot_hp   kills    lost
+tank_vs_tank             50    0.60    0.40    0.06    0.34    1.00    0.38    6.84   13.98
+mixed_aa_vs_air          50    0.80    0.20    0.02    0.18    1.00    0.13    9.14   11.64
+friendly_advantage       50    0.52    0.48    0.08    0.40    1.00    0.33    8.70   13.18
+enemy_advantage          50    0.32    0.68    0.08    0.60    1.00    0.42    5.62   15.18
+multi_direction          50    0.28    0.72    0.04    0.68    0.98    0.48    8.24   15.16
+artillery_priority       50    0.80    0.20    0.00    0.20    1.00    0.46   13.56    8.46
+after_losses             50    0.92    0.08    0.00    0.08    1.00    0.08    8.04    2.66
+mirror_tank              50    0.60    0.40    0.06    0.34    1.00    0.38    6.84   13.98
+mirror_mixed             50    0.12    0.88    0.00    0.88    0.74    0.63    6.74   13.80
+random                   50    0.84    0.16    0.00    0.16    0.98    0.17   10.06    8.92
+OVERALL                 500   0.580   0.420   0.034   0.386   0.970   0.346    8.38   11.70
+OVERALL avg_time=86.9s
+OVERALL defender_wipe_win_rate=0.068
+report saved: runs/warning_attacker_shaped20_v6_500k/eval_fixed_vs_def_v7.json
