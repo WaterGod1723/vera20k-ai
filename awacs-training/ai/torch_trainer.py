@@ -71,9 +71,18 @@ class TorchPPOTrainer:
                 param.requires_grad_(False)
             self.opponent_policy.net.eval()
             self.opponent_deterministic = bool(deep_get(self.cfg, "training.opponent_deterministic", True))
+            opp_dirs_cfg = deep_get(self.cfg, "training.opponent_directions", None)
+            self.opponent_allow_directions = (
+                bool(opp_dirs_cfg) if opp_dirs_cfg is not None else bool(self.opponent_policy.direction_head_loaded)
+            )
             print(
-                "[torch_trainer] controlled_team=%s opponent=%s deterministic=%s"
-                % ("ENEMY" if self.controlled_enemy else "FRIENDLY", opponent_model, self.opponent_deterministic),
+                "[torch_trainer] controlled_team=%s opponent=%s deterministic=%s directions=%s"
+                % (
+                    "ENEMY" if self.controlled_enemy else "FRIENDLY",
+                    opponent_model,
+                    self.opponent_deterministic,
+                    self.opponent_allow_directions,
+                ),
                 flush=True,
             )
         self.optimizer = torch.optim.Adam(self.policy.net.parameters(), lr=self._lr(), eps=1e-5)
@@ -121,13 +130,17 @@ class TorchPPOTrainer:
         for step in range(T):
             for k in OBS_KEYS:
                 buf_obs[k].append(obs[k].clone())
-            out = self.policy.act_tensors(obs)
+            out = self.policy.act_tensors(obs, allow_directions=True)
             act = out["actions"]
             actions[step] = act
             logps[step] = out["logp"]
             values[step] = out["value"]
             if self.opponent_policy is not None:
-                opp_out = self.opponent_policy.act_tensors(self.env.opp_obs, deterministic=self.opponent_deterministic)
+                opp_out = self.opponent_policy.act_tensors(
+                    self.env.opp_obs,
+                    deterministic=self.opponent_deterministic,
+                    allow_directions=self.opponent_allow_directions,
+                )
                 obs, reward, done, info = self.env.step(act, opponent_actions=opp_out["actions"])
             else:
                 obs, reward, done, info = self.env.step(act)
@@ -144,7 +157,7 @@ class TorchPPOTrainer:
                 ep_returns = torch.where(done, torch.zeros_like(ep_returns), ep_returns)
 
         with torch.no_grad():
-            out = self.policy.act_tensors(obs, deterministic=True)
+            out = self.policy.act_tensors(obs, deterministic=True, allow_directions=True)
             last_value = out["value"].float()
 
         buf_obs_t = {k: torch.stack(v, dim=0) for k, v in buf_obs.items()}
@@ -200,7 +213,7 @@ class TorchPPOTrainer:
                 batch = {k: v[mb] for k, v in obs_flat.items()}
                 act = actions_flat[mb]
                 with self._autocast():
-                    logp, entropy, value = self.policy.evaluate_actions(batch, act)
+                    logp, entropy, value = self.policy.evaluate_actions(batch, act, allow_directions=True)
                     logp = logp.float()
                     entropy = entropy.float()
                     value = value.float()

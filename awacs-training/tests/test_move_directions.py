@@ -156,13 +156,24 @@ class TestDirectionMovement(unittest.TestCase):
             old_policy.save(path)
             policy = Policy(new_cfg)
             policy.load(path)  # 旧权重缺少方向动作头，应允许加载
+            self.assertFalse(policy.direction_head_loaded)
             env = BattlefieldEnv(new_cfg, scenario_name="tank_vs_tank")
             obs, _ = env.reset(seed=7)
             self.assertEqual(obs["action_mask"].shape[-1], new_cfg["action"]["max_enemy_slots"] + 1 + 4)
             batch = {k: obs[k][None, ...] for k in KEYS}
-            out = policy.act_tensors(batch, deterministic=True)
+            E = new_cfg["action"]["max_enemy_slots"]
+            for _ in range(10):
+                out = policy.act_tensors(batch, deterministic=False)
+                valid_actions = out["actions"][0][obs["friendly_mask"]]
+                self.assertTrue(int(valid_actions.max()) <= E, "旧权重应屏蔽方向动作列")
+            # 新权重带方向头，加载后允许方向动作
+            new_path = os.path.join(tmp, "new.pt")
+            policy.save(new_path)
+            reloaded = Policy(new_cfg)
+            reloaded.load(new_path)
+            self.assertTrue(reloaded.direction_head_loaded)
+            out = reloaded.act_tensors(batch, deterministic=True, allow_directions=True)
             self.assertEqual(tuple(out["actions"].shape), (1, policy.F))
-            self.assertTrue(int(out["actions"].max()) <= new_cfg["action"]["max_enemy_slots"] + 4)
 
     def test_direction_trainer_smoke(self):
         from ai.torch_trainer import TorchPPOTrainer

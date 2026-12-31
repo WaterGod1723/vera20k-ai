@@ -150,6 +150,9 @@ class Policy:
         self.dims = observation_dims(cfg)
         self.F = self.dims["max_friendly"]
         self.E = self.dims["max_enemy"]
+        self.n_dir = n_direction_actions(cfg)
+        # 权重是否包含方向动作头：旧权重加载后为 False，自动屏蔽方向动作以保持旧行为
+        self.direction_head_loaded = True
 
     @staticmethod
     def stack_obs(obs_list):
@@ -174,6 +177,15 @@ class Policy:
             "action_mask": _to(batch["action_mask"], torch.bool),
         }
 
+    def _inputs(self, batch: Dict, allow_directions: Optional[bool] = None) -> Dict:
+        t = self.tensors(batch)
+        if allow_directions is None:
+            allow_directions = self.direction_head_loaded
+        if not allow_directions and self.n_dir > 0:
+            t["action_mask"] = t["action_mask"].clone()
+            t["action_mask"][..., -self.n_dir :] = False
+        return t
+
     def _autocast_ctx(self):
         import contextlib
 
@@ -182,10 +194,10 @@ class Policy:
         return contextlib.nullcontext()
 
     @torch.no_grad()
-    def act_tensors(self, batch: Dict, deterministic: bool = False) -> Dict:
+    def act_tensors(self, batch: Dict, deterministic: bool = False, allow_directions: Optional[bool] = None) -> Dict:
         """张量输入/张量输出（GPU 向量化后端用，避免 numpy 往返）。"""
         self.net.eval()
-        t = self.tensors(batch)
+        t = self._inputs(batch, allow_directions)
         with self._autocast_ctx():
             logits, value = self.net(**t)
         logits = logits.float()
@@ -205,8 +217,8 @@ class Policy:
         return {"actions": actions, "logp": logp, "entropy": entropy, "value": value}
 
     @torch.no_grad()
-    def act(self, batch: Dict, deterministic: bool = False) -> Dict:
-        out = self.act_tensors(batch, deterministic=deterministic)
+    def act(self, batch: Dict, deterministic: bool = False, allow_directions: Optional[bool] = None) -> Dict:
+        out = self.act_tensors(batch, deterministic=deterministic, allow_directions=allow_directions)
         return {
             "actions": out["actions"].cpu().numpy().astype(np.int64),
             "logp": out["logp"].cpu().numpy(),
@@ -214,9 +226,9 @@ class Policy:
             "value": out["value"].cpu().numpy(),
         }
 
-    def evaluate_actions(self, batch: Dict, actions: torch.Tensor):
+    def evaluate_actions(self, batch: Dict, actions: torch.Tensor, allow_directions: Optional[bool] = None):
         actions = actions.to(self.device)
-        t = self.tensors(batch)
+        t = self._inputs(batch, allow_directions)
         with self._autocast_ctx():
             logits, value = self.net(**t)
         logits = logits.float()
@@ -253,5 +265,6 @@ class Policy:
             )
         if set(missing) & allowed_missing:
             print("[policy] 旧权重缺少方向动作头，已按初始化值补充: %s" % path, flush=True)
+        self.direction_head_loaded = not (set(missing) & allowed_missing)
         self.net.to(self.device)
         return payload
