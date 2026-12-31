@@ -105,6 +105,17 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_objective_500k
 
 评估列：`att_win` 攻击方击毁保护对象；`def_win` 防守方全歼攻击方或超时；`att_wipe` 攻击方全灭；`timeout` 超时；`breakthr` 对局中出现过敌方进入防御圈；`prot_hp` 保护对象平均剩余血量；`kills/lost` 为防守方/攻击方单位的平均损失。
 
+### 模拟对局 Web 服务
+
+用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
+
+```bash
+python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
+# 打开 http://127.0.0.1:8765/
+```
+
+默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+
 ## 目录
 
 ```text
@@ -130,6 +141,7 @@ awacs-training/
 │   ├── visualize.py     # 二维战场快照 PNG
 │   ├── make_replay.py    # 对局回放数据 + 单文件 Web 可视化
 │   ├── evaluate_attacker.py  # 策略对抗评估（攻击方/防守方任一方为策略）
+│   ├── replay_web.py    # 模拟对局 Web 服务（浏览器选模型/场景/种子）
 │   ├── advantage_test.py # 目标区域口径的攻防优势对照
 │   └── perf_baseline.py / perf_vectorized.py  # 性能基准
 ├── adapters/

@@ -199,6 +199,11 @@ class TorchBattlefieldEnv:
         self.e_map = torch.zeros(self.B, self.E, dtype=torch.long, device=self.device)
         self._persp = {}
         self._last_opp_obs = None
+        # 回放轨迹录制（默认关闭，仅对局回放时启用）
+        self.trace_enabled = False
+        self.trace_frames = []
+        self.trace_meta = None
+        self._trace_break_prev = False
 
     # ------------------------------------------------------------------ 属性
     @property
@@ -342,6 +347,75 @@ class TorchBattlefieldEnv:
 
     def _inside_np(self, x: float, y: float) -> bool:
         return ((x - self.center_x) ** 2 + (y - self.center_y) ** 2) ** 0.5 <= self.warning_radius + 1e-9
+
+    # ------------------------------------------------------------------ 回放录制
+    def enable_trace(self, enabled: bool = True) -> None:
+        """开启/关闭逐 tick 轨迹录制；用于回放时在 reset 之后、step 之前开启。"""
+        self.trace_enabled = bool(enabled)
+        self.trace_frames = []
+        self._trace_break_prev = False
+        self.trace_meta = self._build_trace_meta() if enabled else None
+
+    def _build_trace_meta(self) -> List[Dict]:
+        units = []
+        for slot in range(self.N):
+            if not bool(self.exists[0, slot]):
+                units.append({"slot": slot, "exists": False})
+                continue
+            ti = int(self.type_idx[0, slot])
+            tname = self.type_names[ti]
+            units.append(
+                {
+                    "slot": slot,
+                    "exists": True,
+                    "id": slot,
+                    "team": "ENEMY" if slot >= self.F else "FRIENDLY",
+                    "type": tname,
+                    "max_hp": float(self.max_hp[0, slot]),
+                    "category": self.specs[tname].category.value,
+                    "protected": bool(self.is_protected[0, slot]),
+                }
+            )
+        return units
+
+    def _record_trace_tick(self, prev_alive: torch.Tensor, tick_break: torch.Tensor) -> None:
+        rows = []
+        events = []
+        alive_now = self.alive[0]
+        for slot in range(self.N):
+            if not bool(self.exists[0, slot]):
+                rows.append(None)
+                continue
+            if bool(alive_now[slot]):
+                target = int(self.current[0, slot])
+                if target >= 0 and not bool(alive_now[target]):
+                    target = -1
+                direction = int(self.dir_index[0, slot])
+                rows.append(
+                    [
+                        round(float(self.x[0, slot]), 3),
+                        round(float(self.y[0, slot]), 3),
+                        round(float(self.hp[0, slot]), 2),
+                        target if target >= 0 else None,
+                        direction if direction >= 0 else None,
+                    ]
+                )
+            else:
+                rows.append([None, None, 0.0, None, None])
+            if bool(prev_alive[slot]) and not bool(alive_now[slot]):
+                meta = self.trace_meta[slot]
+                if meta.get("protected"):
+                    events.append("保护对象被摧毁")
+                else:
+                    side = "敌方" if meta["team"] == "ENEMY" else "己方"
+                    events.append("%s %s 阵亡" % (side, meta["type"]))
+        break_now = bool(tick_break[0])
+        if break_now and not self._trace_break_prev:
+            events.append("敌方进入防御圈")
+        self._trace_break_prev = break_now
+        self.trace_frames.append(
+            {"t": round(float(self.t[0]), 3), "u": rows, "ev": events}
+        )
 
     def reset(self, seeds: Optional[Sequence[int]] = None) -> Dict[str, torch.Tensor]:
         if seeds is None:
@@ -778,12 +852,16 @@ class TorchBattlefieldEnv:
 
         # 固定推进 ticks_per_step 个 tick（不逐 tick 检查 active.any()，避免 GPU 每个 tick 同步一次）
         for _tick in range(self.ticks_per_step):
+            trace_active = self.trace_enabled and bool(active[0])
+            prev_alive0 = self.alive[0].clone() if trace_active else None
             tick_reward, tick_break, tick_done, tick_reason = self._tick(active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time)
             reward = reward + tick_reward
             breakthrough_happened |= tick_break
             done_now |= tick_done
             reason_final = torch.where(tick_done, tick_reason, reason_final)
             active = active & (~tick_done)
+            if trace_active:
+                self._record_trace_tick(prev_alive0, tick_break)
 
         # ---------- 3) 回合终止：终局奖励 + 自动重置 ----------
         # 新规则：保护对象被毁=防守失败(lose)，全歼敌方=防守胜利(win)，超时按配置判防守胜利。

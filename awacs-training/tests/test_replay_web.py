@@ -1,0 +1,73 @@
+"""模拟对局 Web 服务测试：模型发现、单局模拟生成与服务端接口。"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from ai.policy import Policy  # noqa: E402
+from environment.config import load_config  # noqa: E402
+from evaluation import replay_web  # noqa: E402
+
+CFG_PATH = os.path.join(ROOT, "configs", "warning_d7.yaml")
+
+
+class TestReplayWeb(unittest.TestCase):
+    def test_discover_models_roles(self):
+        found = replay_web.discover_models(ROOT, "runs")
+        atk = {m["id"] for m in found["attackers"]}
+        deff = {m["id"] for m in found["defenders"]}
+        self.assertIn("warning_attacker_objective_500k", atk)
+        self.assertIn("warning_defender_objective_500k", deff)
+        self.assertTrue(atk.isdisjoint(deff))
+
+    def test_record_match_replay_returns_frames_and_result(self):
+        cfg = load_config(CFG_PATH)
+        cfg["simulation"]["max_time"] = 2.0
+        with tempfile.TemporaryDirectory() as tmp:
+            att = Policy(cfg)
+            deff = Policy(cfg)
+            att_path = os.path.join(tmp, "att.pt")
+            def_path = os.path.join(tmp, "def.pt")
+            att.save(att_path)
+            deff.save(def_path)
+            data = replay_web.record_match_replay(cfg, att_path, def_path, "tank_vs_tank", 7)
+        self.assertGreater(len(data["frames"]), 1)
+        self.assertTrue(any(u.get("protected") for u in data["meta"]["units"]))
+        self.assertEqual(data["meta"]["result"]["terminal_reason"], "timeout")
+        self.assertTrue(data["meta"]["result"]["defender_won"])
+        self.assertEqual(data["meta"]["radii"]["warning"], 24.0)
+        # 帧内每行要么 None（padding/不存在槽位），要么 5 元组
+        frame = data["frames"][0]
+        self.assertTrue(frame["u"])
+        for row in frame["u"]:
+            if row is not None:
+                self.assertEqual(len(row), 5)
+
+    def test_http_options_and_page(self):
+        httpd = replay_web.build_server("127.0.0.1", 0, "runs", replay_web.DEFAULT_RULES_CONFIG)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=10) as resp:
+                html = resp.read().decode("utf-8")
+            self.assertIn("AWACS 模拟对局", html)
+            with urllib.request.urlopen("http://127.0.0.1:%d/api/options" % port, timeout=10) as resp:
+                opts = json.loads(resp.read().decode("utf-8"))
+            self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
+            self.assertIn("mirror_mixed", opts["scenarios"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
