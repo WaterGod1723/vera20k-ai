@@ -208,7 +208,15 @@ python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped20_v5_50
 
 ### 攻击方 v6：继续迭代达到约 75% 目标
 
-`configs/attacker_shaped20_v6_500k.yaml` 从攻击方 v5 权重继续训练 491,520 步（约 15 分钟，CPU 向量化环境），规则和冻结对手防守方 v4 不变。500 局评估（每场景 50 局、seed-base 1000）：攻击方 v6 胜率 **0.842**（防守方 0.158），相比 v5 的 0.582 明显提升，已达到约 75% 的停止条件；全歼防守方机动单位获胜占全部对局 0.164（v5 0.102），平均对局时长 63.2 秒（v5 83.6 秒），平均击毁防守方 11.11 个（v5 9.55）。分场景中 `after_losses` 为 1.00、`mixed_aa_vs_air` 0.98、`friendly_advantage` 0.96、`multi_direction` 0.96，`tank_vs_tank` 与 `mirror_tank` 均为 0.58、`mirror_mixed` 0.78；攻击方训练末段 rollout 胜率 0.76。Web 默认对局中的攻击方切换为 `warning_attacker_shaped20_v6_500k`，随后以攻击方 v6 为对手训练防守方 v6（`configs/defender_shaped20_v6_500k.yaml`），继续交替对抗迭代。
+`configs/attacker_shaped20_v6_500k.yaml` 从攻击方 v5 权重继续训练 491,520 步（约 15 分钟，CPU 向量化环境），规则和冻结对手防守方 v4 不变。500 局评估（每场景 50 局、seed-base 1000）：攻击方 v6 胜率 **0.842**（防守方 0.158），相比 v5 的 0.582 明显提升，已达到约 75% 的停止条件；全歼防守方机动单位获胜占全部对局 0.164（v5 0.102），平均对局时长 63.2 秒（v5 83.6 秒），平均击毁防守方 11.11 个（v5 9.55）。分场景中 `after_losses` 为 1.00、`mixed_aa_vs_air` 0.98、`friendly_advantage` 0.96、`multi_direction` 0.96，`tank_vs_tank` 与 `mirror_tank` 均为 0.58、`mirror_mixed` 0.78；攻击方训练末段 rollout 胜率 0.76。Web 默认对局中的攻击方切换为 `warning_attacker_shaped20_v6_500k`，随后以攻击方 v6 为对手训练防守方。
+
+### 防守方 v6/v7：以攻击方 v6 为对手继续迭代
+
+`configs/defender_shaped20_v6_500k.yaml` 从防守方 v4 权重热启动，20 攻 vs 16 防、1000 HP、全歼防守方机动单位判攻击方胜，冻结对手为攻击方 v6，训练 491,520 步；500 局评估防守方胜率 **0.142**（攻击方 0.858），低于防守方 v4 对同一攻击方的 0.158，训练末段 rollout 胜率仅 0.08。
+
+`configs/defender_shaped20_v7_1m.yaml` 在防守方 v6 基础上继续训练 999,424 步（约 32 分钟），对手和规则不变。500 局评估防守方胜率 **0.292**（攻击方 0.708），相比 v6 的 0.142 明显提升；平均对局时长 63.6 秒，平均击毁攻击方 11.80 个（v6 8.87 个），超时率 0.250。分场景中 `mirror_mixed` 防守方胜率 0.74、`multi_direction` 0.72、`friendly_advantage` 0.54，`after_losses` 为 0.00、`tank_vs_tank`/`mirror_tank` 为 0.14。训练末段 rollout 胜率仍在上升（0.24→0.31），继续迭代仍有空间。Web 默认对局中的防守方切换为 `warning_defender_shaped20_v7_1m`。
+
+当前观察状态仍不包含“谁正在被攻击/本步承受多少伤害”等显式历史特征；若要继续提升防守方对集火的响应，可优先在扩展输入层时加入这些特征或引入 RNN 记忆，再从 v7 权重继续微调。
 
 ### 模拟对局 Web 服务
 
@@ -219,7 +227,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_v6_500k` vs `warning_defender_shaped20_300k`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_v6_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
 页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 
