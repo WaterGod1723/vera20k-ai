@@ -139,6 +139,28 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_shaped_v3_1m.y
 
 评估时如需关闭方向动作对比，可在 `Policy.act_tensors(..., allow_directions=False)` 中屏蔽方向列（已加载旧/新权重均支持）。
 
+### 20 单位上限微调（v3 攻击方 / v4 防守方）
+
+transformer 策略权重与槽位数无关，扩上限时无需从头训练；20 个机动单位 + 1 个中心保护对象需要 21 个槽位（torch 向量化环境把保护对象放在己方原始槽内，双侧策略要求 F==E），因此训练配置 `max_friendly_slots/max_enemy_slots` 为 21，场景实际生成 20 对 20。配置对全部预设和 `random` 都按 20 单位展开（预设截断/轮转，random 重新随机兵种）。
+
+```bash
+# 攻击方 v3（20 单位，300k 步，约 7.4 分钟）：从攻击方 v2 热启动，对阵冻结的防守方 v3
+python3 train.py --config configs/attacker_shaped20_300k.yaml
+python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped20_300k.yaml \
+    --model runs/warning_attacker_shaped20_300k/model.pt \
+    --opponent runs/warning_defender_shaped_v3_1m/model.pt --episodes 50 \
+    --out runs/warning_attacker_shaped20_300k/eval.json
+
+# 防守方 v4（20 单位，300k 步，约 6.8 分钟）：从防守方 v3 热启动，对阵攻击方 v3
+python3 train.py --config configs/defender_shaped20_300k.yaml
+python3 evaluation/evaluate_attacker.py --config configs/defender_shaped20_300k.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_shaped20_300k/model.pt \
+    --opponent runs/warning_attacker_shaped20_300k/model.pt --episodes 50 \
+    --out runs/warning_defender_shaped20_300k/eval.json
+```
+
+500 局评估结果（每场景 50 局）：攻击方 v3 对防守方 v3 攻击方胜率 **0.902**；防守方 v4 对攻击方 v3 防守胜率 **0.046**（攻击方 0.954）。对比微调前攻击方 v2 在 20 单位下对防守方 v3 的 200 局胜率 **0.905**，攻方微调没有带来胜率提升；防守方 v4 相比防守方 v3 的约 0.095 胜率反而下降。20 单位下中心保护对象仍为固定 100 HP，被 20 个攻击单位集火后很快被击毁，当前规则下攻方明显优势，防守方微调未能扭转；后续需要先调整规则平衡（如按单位数缩放 `command_area.defend_target_hp`）再训练防守方。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
@@ -148,9 +170,9 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），默认对局为 `warning_attacker_shaped_1m` vs `warning_defender_shaped_v3_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负，单位上限 20），默认对局为 `warning_attacker_shaped20_300k` vs `warning_defender_shaped20_300k`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
-页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~12` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
+页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 
 ## 目录
 
@@ -194,6 +216,9 @@ awacs-training/
 ├── configs/defender_shaped_1m.yaml # 新规则防守方 v2：伤害塑形 + 方向命令成本
 ├── configs/attacker_shaped_1m.yaml # 新规则攻击方 v2：伤害塑形 + 方向命令成本
 ├── configs/defender_shaped_v3_1m.yaml # 新规则防守方 v3：对阵攻击方 v2
+├── configs/attacker_shaped20_300k.yaml # 20 单位微调攻击方（槽位 21，20 机动 + 保护对象）
+├── configs/defender_shaped20_300k.yaml # 20 单位微调防守方
+├── configs/web_rules_20.yaml # Web 规则配置：20 单位上限
 ├── tests/
 ├── train.py
 ├── evaluate.py

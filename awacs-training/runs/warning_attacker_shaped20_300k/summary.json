@@ -1,0 +1,8 @@
+{
+  "iterations": 36,
+  "steps_per_iter": 8192,
+  "total_timesteps": 294912,
+  "elapsed_sec": 445.97,
+  "samples_per_sec": 661.3,
+  "config_hash": "383cef4529a87049"
+}

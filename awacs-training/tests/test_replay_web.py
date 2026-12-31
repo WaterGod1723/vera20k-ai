@@ -27,6 +27,8 @@ class TestReplayWeb(unittest.TestCase):
         self.assertIn("warning_defender_objective_500k", deff)
         self.assertIn("warning_defender_shaped_1m", deff)
         self.assertIn("warning_defender_shaped_v3_1m", deff)
+        self.assertIn("warning_attacker_shaped20_300k", atk)
+        self.assertIn("warning_defender_shaped20_300k", deff)
         self.assertTrue(atk.isdisjoint(deff))
 
     def test_record_match_replay_returns_frames_and_result(self):
@@ -72,6 +74,41 @@ class TestReplayWeb(unittest.TestCase):
         self.assertEqual(len(enemy), 2)
         self.assertEqual(data["meta"]["result"]["terminal_reason"], "timeout")
 
+    def test_record_match_replay_with_twenty_units(self):
+        cfg = load_config(os.path.join(ROOT, "configs", "web_rules_20.yaml"))
+        cfg["simulation"]["max_time"] = 2.0
+        with tempfile.TemporaryDirectory() as tmp:
+            att = Policy(cfg)
+            deff = Policy(cfg)
+            att_path = os.path.join(tmp, "att.pt")
+            def_path = os.path.join(tmp, "def.pt")
+            att.save(att_path)
+            deff.save(def_path)
+            data = replay_web.record_match_replay(
+                cfg, att_path, def_path, "random", 7, attacker_count=20, defender_count=20
+            )
+        units = [u for u in data["meta"]["units"] if u.get("exists")]
+        friendly = [u for u in units if u["team"] == "FRIENDLY" and not u.get("protected")]
+        enemy = [u for u in units if u["team"] == "ENEMY"]
+        self.assertEqual(len(friendly), 20)
+        self.assertEqual(len(enemy), 20)
+        self.assertTrue(any(u.get("protected") for u in units))
+
+    def test_twenty_unit_trained_models_load_under_web_rules(self):
+        cfg = load_config(replay_web.DEFAULT_RULES_CONFIG)
+        cfg["simulation"]["max_time"] = 2.0
+        attacker = os.path.join(ROOT, "runs", "warning_attacker_shaped20_300k", "model.pt")
+        defender = os.path.join(ROOT, "runs", "warning_defender_shaped20_300k", "model.pt")
+        data = replay_web.record_match_replay(
+            cfg, attacker, defender, "random", 7, attacker_count=20, defender_count=20
+        )
+        units = [u for u in data["meta"]["units"] if u.get("exists")]
+        friendly = [u for u in units if u["team"] == "FRIENDLY" and not u.get("protected")]
+        enemy = [u for u in units if u["team"] == "ENEMY"]
+        self.assertEqual(len(friendly), 20)
+        self.assertEqual(len(enemy), 20)
+        self.assertEqual(data["meta"]["result"]["terminal_reason"], "timeout")
+
     def test_http_options_and_page(self):
         httpd = replay_web.build_server("127.0.0.1", 0, "runs", replay_web.DEFAULT_RULES_CONFIG)
         port = httpd.server_address[1]
@@ -85,9 +122,9 @@ class TestReplayWeb(unittest.TestCase):
                 opts = json.loads(resp.read().decode("utf-8"))
             self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
             self.assertIn("mirror_mixed", opts["scenarios"])
-            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped_1m")
-            self.assertEqual(opts["default_defender"], "warning_defender_shaped_v3_1m")
-            self.assertEqual(opts["max_units"], {"attacker": 12, "defender": 12})
+            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped20_300k")
+            self.assertEqual(opts["default_defender"], "warning_defender_shaped20_300k")
+            self.assertEqual(opts["max_units"], {"attacker": 20, "defender": 20})
         finally:
             httpd.shutdown()
             httpd.server_close()

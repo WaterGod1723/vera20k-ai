@@ -36,7 +36,7 @@ from environment.torch_vec_env import (  # noqa: E402
     TorchBattlefieldEnv,
 )
 
-DEFAULT_RULES_CONFIG = os.path.join(ROOT, "configs", "attacker_objective_500k.yaml")
+DEFAULT_RULES_CONFIG = os.path.join(ROOT, "configs", "web_rules_20.yaml")
 REASON_TEXT = {
     "lose": "攻击方击毁中心保护对象",
     "win": "防守方全歼攻击方",
@@ -192,6 +192,12 @@ class App:
         self.attackers = {m["id"]: m for m in self.models["attackers"]}
         self.defenders = {m["id"]: m for m in self.models["defenders"]}
 
+    def _max_mobile_units(self, side: str) -> int:
+        """机动单位上限：槽位预留 1 个给中心保护对象（存在时），不把保护对象计入数量。"""
+        slots = int(deep_get(self.cfg, "action.max_%s_slots" % side, 12))
+        reserved = 1 if deep_get(self.cfg, "command_area.protected_target_type", None) else 0
+        return max(1, slots - reserved)
+
     def _default(self, items: List[Dict[str, str]], preferred: str) -> Optional[str]:
         ids = [m["id"] for m in items]
         if not ids:
@@ -206,13 +212,13 @@ class App:
             "attackers": self.models["attackers"],
             "defenders": self.models["defenders"],
             "scenarios": self.scenarios,
-            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped_1m"),
-            "default_defender": self._default(self.models["defenders"], "warning_defender_shaped_v3_1m"),
+            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped20_300k"),
+            "default_defender": self._default(self.models["defenders"], "warning_defender_shaped20_300k"),
             "default_scenario": default_scenario,
             "default_seed": 1000,
             "max_units": {
-                "attacker": int(deep_get(self.cfg, "action.max_enemy_slots", 12)),
-                "defender": int(deep_get(self.cfg, "action.max_friendly_slots", 12)),
+                "attacker": self._max_mobile_units("enemy"),
+                "defender": self._max_mobile_units("friendly"),
             },
             "rules": "中心保护对象被毁攻击方胜 / 全歼攻击方或超时防守方胜",
         }
@@ -235,8 +241,8 @@ class App:
         if not (0 <= seed < 2**31):
             raise ValueError("seed 超出范围")
         limits = {
-            "攻击方数量": (attacker_count, int(deep_get(self.cfg, "action.max_enemy_slots", 12))),
-            "防守方数量": (defender_count, int(deep_get(self.cfg, "action.max_friendly_slots", 12))),
+            "攻击方数量": (attacker_count, self._max_mobile_units("enemy")),
+            "防守方数量": (defender_count, self._max_mobile_units("friendly")),
         }
         validated = {}
         for label, (value, limit) in limits.items():
@@ -315,13 +321,13 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
 <div class="wrap">
   <div class="card">
     <h1>AWACS 模拟对局</h1>
-    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~12 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
+    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~20 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
     <div class="controls">
       <label class="field">攻击方策略<select id="attacker"></select></label>
       <label class="field">防守方策略<select id="defender"></select></label>
       <label class="field">场景<select id="scenario"></select></label>
-      <label class="field">防守方数量<input id="defenderCount" type="number" placeholder="默认" min="1" max="12" step="1"></label>
-      <label class="field">攻击方数量<input id="attackerCount" type="number" placeholder="默认" min="1" max="12" step="1"></label>
+      <label class="field">防守方数量<input id="defenderCount" type="number" placeholder="默认" min="1" max="20" step="1"></label>
+      <label class="field">攻击方数量<input id="attackerCount" type="number" placeholder="默认" min="1" max="20" step="1"></label>
       <label class="field">种子<input id="seed" type="number" value="1000" min="0" step="1"></label>
       <button id="runBtn">开始模拟</button>
       <span class="status" id="status"></span>
