@@ -1,0 +1,15 @@
+config=configs/attacker_objective_500k.yaml hash=d36c82548b14d7ca policy=transformer steps=500000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/warning_attacker_objective_500k
+[backend=torch] device=cpu dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch_trainer] loaded init model: runs/warning_attacker_direction_500k/model.pt (steps=None)
+[torch_trainer] controlled_team=ENEMY opponent=runs/warning_defender_direction_500k/model.pt deterministic=True directions=True
+[torch iter   1/61] steps=  8192 return=  0.436 win=0.79 eps=103 pi=0.0043 vf=0.1520 ent=6.724 425 samples/s (19.3s)
+[torch iter  10/61] steps= 81920 return=  0.006 win=0.63 eps=83 pi=-0.0197 vf=0.1057 ent=6.553 636 samples/s (128.8s)
+[torch iter  20/61] steps=163840 return=  0.585 win=0.82 eps=85 pi=-0.0242 vf=0.0838 ent=6.740 764 samples/s (214.6s)
+[torch iter  30/61] steps=245760 return=  0.732 win=0.88 eps=125 pi=-0.0250 vf=0.0706 ent=6.472 802 samples/s (306.4s)
+[torch iter  40/61] steps=327680 return=  0.827 win=0.92 eps=107 pi=-0.0266 vf=0.0475 ent=6.591 824 samples/s (397.6s)
+[torch iter  50/61] steps=409600 return=  1.080 win=0.97 eps=107 pi=-0.0247 vf=0.0531 ent=6.461 859 samples/s (476.7s)
+[torch iter  60/61] steps=491520 return=  1.017 win=0.97 eps=124 pi=-0.0208 vf=0.0520 ent=6.137 886 samples/s (554.4s)
+[torch iter  61/61] steps=499712 return=  1.037 win=0.95 eps=108 pi=-0.0225 vf=0.0526 ent=6.166 889 samples/s (562.2s)
+done: {"iterations": 61, "steps_per_iter": 8192, "total_timesteps": 499712, "elapsed_sec": 562.23, "samples_per_sec": 888.8, "config_hash": "d36c82548b14d7ca"}

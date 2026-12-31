@@ -138,15 +138,20 @@ def scripted_commands_for_team(field, team: Team) -> List[Tuple[int, Optional[in
         unit = field.units[uid]
         if not unit.alive or unit.team is not team or not unit.is_attacker:
             continue
+        candidates = [
+            enemy
+            for enemy in opponents
+            if enemy.targetable
+            and enemy.domain in unit.attackable_domains
+            and target_in_zone(field, enemy, field.cfg)
+        ]
+        # 脚本攻击方优先攻击机动防守单位，全部机动单位被消灭后才攻击中心保护对象
+        mobile = [enemy for enemy in candidates if enemy.category is Category.MOBILE]
+        if mobile:
+            candidates = mobile
         best = None
         best_dist = float("inf")
-        for enemy in opponents:
-            if not enemy.targetable:
-                continue
-            if enemy.domain not in unit.attackable_domains:
-                continue
-            if not target_in_zone(field, enemy, field.cfg):
-                continue
+        for enemy in candidates:
             d = unit.distance_to(enemy.x, enemy.y)
             if d < best_dist - 1e-12 or (abs(d - best_dist) <= 1e-12 and (best is None or enemy.id < best.id)):
                 best_dist = d

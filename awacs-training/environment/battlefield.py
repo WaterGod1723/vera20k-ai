@@ -33,6 +33,17 @@ class Battlefield:
         )
         self.radius = float(deep_get(cfg, "command_area.radius", 20.0))
         self.defend_radius = float(deep_get(cfg, "command_area.defend_radius", 5.0))
+        self.protected_target_type = str(deep_get(cfg, "command_area.protected_target_type", "") or "")
+        self.defend_target_hp = float(deep_get(cfg, "command_area.defend_target_hp", 100.0))
+        self.breakthrough_ends_episode = bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False))
+        self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
+        if self.protected_target_type:
+            if self.protected_target_type not in self.specs:
+                raise ValueError(
+                    "command_area.protected_target_type 未在 unit_types 中定义: %s" % self.protected_target_type
+                )
+            if self.defend_target_hp <= 0:
+                raise ValueError("command_area.defend_target_hp 必须大于 0")
         # 预警圈：敌人进入即被发现/可分配目标，必须始终大于防御圈
         self.warning_radius = resolve_warning_radius(cfg)
         zone = str(deep_get(cfg, "command_area.target_zone", "inside")).lower()
@@ -106,6 +117,16 @@ class Battlefield:
             unit.inside_area_since = self.t
         self.units[uid] = unit
         return unit
+
+    @property
+    def protected_target(self) -> Optional[Unit]:
+        """中心保护对象（按配置类型查找，死亡后仍返回原单位）。"""
+        if not self.protected_target_type:
+            return None
+        for unit in self.units.values():
+            if unit.type == self.protected_target_type:
+                return unit
+        return None
 
     def alive_units(self, team: Optional[Team] = None) -> List[Unit]:
         return [

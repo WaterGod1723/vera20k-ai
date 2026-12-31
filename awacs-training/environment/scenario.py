@@ -10,10 +10,14 @@ from .config import deep_get
 from .units import Team
 
 
+def _is_mobile_type(item: Dict) -> bool:
+    return str(item.get("category", "MOBILE")).upper() == "MOBILE"
+
+
 def _friendly_available(cfg: Dict) -> List[str]:
     out = []
     for name, item in deep_get(cfg, "unit_types", {}).items():
-        if "FRIENDLY" in item.get("allowed_teams", []):
+        if _is_mobile_type(item) and "FRIENDLY" in item.get("allowed_teams", []):
             out.append(name)
     return sorted(out)
 
@@ -21,7 +25,7 @@ def _friendly_available(cfg: Dict) -> List[str]:
 def _enemy_available(cfg: Dict) -> List[str]:
     out = []
     for name, item in deep_get(cfg, "unit_types", {}).items():
-        if "ENEMY" in item.get("allowed_teams", []):
+        if _is_mobile_type(item) and "ENEMY" in item.get("allowed_teams", []):
             out.append(name)
     return sorted(out)
 
@@ -151,6 +155,28 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
                 "x": center_x + dist * math.cos(angle),
                 "y": center_y + dist * math.sin(angle),
                 **_sample_scales(cfg, rng),
+            }
+        )
+
+    protected_type = str(deep_get(cfg, "command_area.protected_target_type", "") or "")
+    if protected_type:
+        unit_types_cfg = deep_get(cfg, "unit_types", {}) or {}
+        if protected_type not in unit_types_cfg:
+            raise ValueError("command_area.protected_target_type 未在 unit_types 中定义: %s" % protected_type)
+        spec = unit_types_cfg[protected_type]
+        base_hp = float(spec.get("max_hp", 100.0))
+        target_hp = float(deep_get(cfg, "command_area.defend_target_hp", base_hp))
+        if target_hp <= 0:
+            raise ValueError("command_area.defend_target_hp 必须大于 0")
+        units.append(
+            {
+                "team": Team.FRIENDLY,
+                "type": protected_type,
+                "x": center_x,
+                "y": center_y,
+                "hp_scale": target_hp / base_hp,
+                "speed_scale": 1.0,
+                "damage_scale": 1.0,
             }
         )
 

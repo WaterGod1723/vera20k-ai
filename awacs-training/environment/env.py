@@ -143,12 +143,17 @@ class BattlefieldEnv(gym.Env):
         self.metrics["decisions"] += 1
 
         self.obs = build_observation(field)
+        protected = field.protected_target
         info = {
             "scenario": self.scenario_info,
             "terminal_reason": self.terminal_reason,
             "metrics": dict(self.metrics),
             "time": field.t,
-            "won": self.terminal_reason == "win",
+            "won": self.terminal_reason == "win"
+            or (self.terminal_reason == "timeout" and field.timeout_defender_win),
+            "protected_hp": (protected.hp / protected.max_hp)
+            if protected is not None and protected.max_hp > 0
+            else None,
         }
         return self.obs, reward, self.terminated, info
 
@@ -156,18 +161,24 @@ class BattlefieldEnv(gym.Env):
     def _check_terminal(self) -> str:
         field = self.field
         alive_enemies = [u for u in field.units.values() if u.alive and u.team is Team.ENEMY]
-        alive_friendlies = [
-            u
-            for u in field.units.values()
-            if u.alive and u.team is Team.FRIENDLY and u.category.value == "MOBILE"
-        ]
         if not alive_enemies:
             return "win"
-        if not alive_friendlies:
-            return "lose"
-        for unit in alive_enemies:
-            if field.in_defend_zone(unit):
-                return "breakthrough"
+        protected = field.protected_target
+        if protected is not None:
+            if not protected.alive:
+                return "lose"
+        else:
+            alive_friendlies = [
+                u
+                for u in field.units.values()
+                if u.alive and u.team is Team.FRIENDLY and u.category.value == "MOBILE"
+            ]
+            if not alive_friendlies:
+                return "lose"
+        if field.breakthrough_ends_episode:
+            for unit in alive_enemies:
+                if field.in_defend_zone(unit):
+                    return "breakthrough"
         if field.t >= self.max_time - 1e-9:
             return "timeout"
         return ""
@@ -184,9 +195,10 @@ class BattlefieldEnv(gym.Env):
                 self.metrics["switches"] += 1
 
     def _account_tick_events(self, events):
+        protected_type = self.field.protected_target_type
         for event in events:
             if event.get("type") == "unit_died":
                 if event.get("team") == "ENEMY":
                     self.metrics["enemy_killed"] += 1
-                elif event.get("team") == "FRIENDLY":
+                elif event.get("team") == "FRIENDLY" and event.get("unit_type") != protected_type:
                     self.metrics["friendly_lost"] += 1

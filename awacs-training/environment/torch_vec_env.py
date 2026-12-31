@@ -21,7 +21,7 @@ from .action import move_directions
 from .config import deep_get, resolve_warning_radius
 from .observation import observation_dims, select_slots
 from .scenario import generate_scenario
-from .units import Domain, Team, parse_unit_types
+from .units import Category, Domain, Team, parse_unit_types
 
 # 终止原因编码，与 env.py 的 terminal_reason 对应
 TERM_NONE = -1
@@ -65,7 +65,14 @@ class TorchBattlefieldEnv:
         self.specs = parse_unit_types(cfg)
         self.type_names = sorted(self.specs.keys())
         self.type_to_idx = {name: i for i, name in enumerate(self.type_names)}
-        self.T = len(self.type_names)
+        # 观察 one-hot 只编码机动单位类型；固定建筑不占类型维度（保持旧权重输入维度不变）
+        self.obs_type_names = [n for n in self.type_names if self.specs[n].category is Category.MOBILE]
+        self.T = len(self.obs_type_names)
+        self.type_to_obs_idx = torch.tensor(
+            [self.obs_type_names.index(n) if n in self.obs_type_names else -1 for n in self.type_names],
+            dtype=torch.long,
+            device=self.device,
+        )
 
         # 固定物理/决策参数
         self.dt = float(deep_get(cfg, "simulation.dt", 0.1))
@@ -89,6 +96,14 @@ class TorchBattlefieldEnv:
         self.radius = float(deep_get(cfg, "command_area.radius", 20.0))
         self.defend_radius = float(deep_get(cfg, "command_area.defend_radius", 5.0))
         self.warning_radius = resolve_warning_radius(cfg)
+        self.protected_target_type = str(deep_get(cfg, "command_area.protected_target_type", "") or "")
+        if self.protected_target_type and self.protected_target_type not in self.specs:
+            raise ValueError(
+                "command_area.protected_target_type 未在 unit_types 中定义: %s" % self.protected_target_type
+            )
+        self.has_protected = bool(self.protected_target_type)
+        self.breakthrough_ends = bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False))
+        self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.min_x = float(deep_get(cfg, "battlefield.min_x", -30.0))
         self.max_x = float(deep_get(cfg, "battlefield.max_x", 30.0))
         self.min_y = float(deep_get(cfg, "battlefield.min_y", -30.0))
@@ -150,6 +165,9 @@ class TorchBattlefieldEnv:
         self.domain_air = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.targetable = torch.ones(self.B, self.N, dtype=torch.bool, device=self.device)
         self.fire_on_move = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.is_mobile = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.is_structure = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.is_protected = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.assigned = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
         self.current = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
         self.dir_index = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
@@ -223,6 +241,9 @@ class TorchBattlefieldEnv:
         area_state = np.zeros((K, self.N), np.int64)
         inside_since = np.full((K, self.N), -1.0, npf)
         fire_on_move = np.zeros((K, self.N), bool)
+        is_mobile = np.zeros((K, self.N), bool)
+        is_structure = np.zeros((K, self.N), bool)
+        is_protected = np.zeros((K, self.N), bool)
         init_f = np.zeros(K, dtype=np.int64)
         init_e = np.zeros(K, dtype=np.int64)
 
@@ -233,7 +254,7 @@ class TorchBattlefieldEnv:
             self.scenario_names[env_i] = scenario["name"]
             friendly = [u for u in scenario["units"] if u["team"] is Team.FRIENDLY]
             enemy = [u for u in scenario["units"] if u["team"] is Team.ENEMY]
-            init_f[r] = len(friendly)
+            init_f[r] = sum(1 for u in friendly if self.specs[u["type"]].category is Category.MOBILE)
             init_e[r] = len(enemy)
             if len(friendly) > self.F:
                 raise ValueError("己方单位数 %d 超过 max_friendly_slots=%d" % (len(friendly), self.F))
@@ -245,12 +266,14 @@ class TorchBattlefieldEnv:
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
+                    is_mobile, is_structure, is_protected,
                 )
             for j, item in enumerate(enemy):
                 slot = self.F + j
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
+                    is_mobile, is_structure, is_protected,
                 )
 
         dev = self.device
@@ -271,6 +294,9 @@ class TorchBattlefieldEnv:
         self.att_air[idx] = to(att_air, torch.bool)
         self.domain_air[idx] = to(domain_air, torch.bool)
         self.fire_on_move[idx] = to(fire_on_move, torch.bool)
+        self.is_mobile[idx] = to(is_mobile, torch.bool)
+        self.is_structure[idx] = to(is_structure, torch.bool)
+        self.is_protected[idx] = to(is_protected, torch.bool)
         self.targetable[idx] = True
         self.assigned[idx] = -1
         self.current[idx] = -1
@@ -288,7 +314,8 @@ class TorchBattlefieldEnv:
         self.init_enemy[idx] = torch.as_tensor(init_e, dtype=torch.long, device=dev)
 
     def _fill_unit_row(self, r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
-                       attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move):
+                       attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
+                       is_mobile, is_structure, is_protected):
         spec = self.specs[item["type"]]
         ti = self.type_to_idx[item["type"]]
         exists[r, slot] = True
@@ -306,6 +333,9 @@ class TorchBattlefieldEnv:
         att_air[r, slot] = Domain.AIR in spec.attackable_domains
         domain_air[r, slot] = spec.domain is Domain.AIR
         fire_on_move[r, slot] = bool(spec.fire_on_move)
+        is_mobile[r, slot] = spec.category is Category.MOBILE
+        is_structure[r, slot] = spec.category is Category.STRUCTURE
+        is_protected[r, slot] = item["type"] == self.protected_target_type
         inside = self._inside_np(item["x"], item["y"])
         area_state[r, slot] = 1 if inside else 0
         inside_since[r, slot] = 0.0 if inside else -1.0
@@ -361,7 +391,8 @@ class TorchBattlefieldEnv:
         opp_team = self.friendly_slot if team_enemy else self.enemy_slot
         own_cap = E if team_enemy else F
         opp_cap = F if team_enemy else E
-        own_alive = alive & own_team.unsqueeze(0)
+        # own 槽位只包含机动单位（固定建筑如中心保护对象不可操控，不作为己方行动槽）
+        own_alive = alive & own_team.unsqueeze(0) & self.is_mobile
         opp_alive = alive & opp_team.unsqueeze(0)
 
         # ---- own 槽位：按 unit slot 升序压缩 ----
@@ -426,10 +457,12 @@ class TorchBattlefieldEnv:
             ],
             dim=-1,
         )
-        onehot = torch.nn.functional.one_hot(self.type_idx, num_classes=T).float()
+        obs_idx = self.type_to_obs_idx[self.type_idx]
+        onehot = torch.nn.functional.one_hot(obs_idx.clamp(min=0), num_classes=T).float()
+        onehot = onehot * (obs_idx >= 0).unsqueeze(-1).float()
         f_raw = torch.cat([base_f, onehot], dim=-1)
 
-        is_structure = torch.zeros(B, N, dtype=self.dtype, device=dev)
+        is_structure = self.is_structure.to(self.dtype)
         base_e = torch.stack(
             [
                 x / self.ps,
@@ -457,12 +490,17 @@ class TorchBattlefieldEnv:
             (opp_alive & (threat >= self.high_threat_threshold)).any(dim=1).float()
         )
         zone_flag = 0.0 if math.isinf(self.target_radius) else 1.0
+        has_prot = self.is_protected.any(dim=1)
+        prot_ratio = (
+            (self.hp / self.max_hp.clamp(min=1e-9)) * self.is_protected.to(self.dtype)
+        ).sum(dim=1)
+        prot_hp_feat = torch.where(has_prot, prot_ratio, torch.ones_like(self.t))
         g_feat = torch.stack(
             [
                 self.t / self.max_time,
                 torch.full_like(self.t, self.warning_radius / self.ps),
                 torch.full_like(self.t, self.defend_radius / self.ps),
-                torch.ones_like(self.t),
+                prot_hp_feat,
                 n_own_alive / float(own_cap),
                 (n_opp_all / float(opp_cap)).clamp(max=1.0),
                 high_present,
@@ -582,7 +620,10 @@ class TorchBattlefieldEnv:
         e_att_air = self.att_air[:, self.F : self.F + E].unsqueeze(-1)
         tgt_air = self.domain_air.unsqueeze(1)
         domain_ok = torch.where(tgt_air, e_att_air, e_att_ground)
-        valid = cum = cand.unsqueeze(1) & domain_ok & (torch.arange(N, device=self.device).unsqueeze(0).unsqueeze(0) < F)
+        valid = cand.unsqueeze(1) & domain_ok & (torch.arange(N, device=self.device).unsqueeze(0).unsqueeze(0) < F)
+        # 与 CPU 脚本一致：优先攻击机动防守单位，全部机动单位被消灭后才攻击中心保护对象
+        mobile_valid = valid & self.is_mobile.unsqueeze(1)
+        valid = torch.where(mobile_valid.any(dim=2, keepdim=True), mobile_valid, valid)
         # 任何候选？
         cost = torch.where(valid, dist, torch.full_like(dist, 1e9))
         min_cost, idx = cost.min(dim=2)  # (B,E)
@@ -745,25 +786,38 @@ class TorchBattlefieldEnv:
             active = active & (~tick_done)
 
         # ---------- 3) 回合终止：终局奖励 + 自动重置 ----------
+        # 新规则：保护对象被毁=防守失败(lose)，全歼敌方=防守胜利(win)，超时按配置判防守胜利。
+        r_lose_term = r_defend_fail if self.has_protected else r_lose
+        timeout_term = (-r_win if self.controlled_enemy else r_win) if self.timeout_defender_win else 0.0
         term_bonus = torch.zeros(self.B, dtype=self.dtype, device=dev)
         if self.controlled_enemy:
-            # 攻击方视角：防守方胜利=攻击方失败，防守方全灭/被突破=攻击方胜利
+            # 攻击方视角：防守方胜利=攻击方失败，保护对象被毁/（旧规则突破）=攻击方胜利
             term_bonus = torch.where(done_now & (reason_final == TERM_WIN), torch.full_like(term_bonus, -r_win), term_bonus)
-            term_bonus = torch.where(done_now & (reason_final == TERM_LOSE), torch.full_like(term_bonus, -r_lose), term_bonus)
+            term_bonus = torch.where(done_now & (reason_final == TERM_LOSE), torch.full_like(term_bonus, -r_lose_term), term_bonus)
             term_bonus = torch.where(done_now & (reason_final == TERM_BREAKTHROUGH), torch.full_like(term_bonus, -r_defend_fail), term_bonus)
+            if timeout_term != 0.0:
+                term_bonus = torch.where(done_now & (reason_final == TERM_TIMEOUT), torch.full_like(term_bonus, timeout_term), term_bonus)
         else:
             term_bonus = torch.where(done_now & (reason_final == TERM_WIN), torch.full_like(term_bonus, r_win), term_bonus)
-            term_bonus = torch.where(done_now & (reason_final == TERM_LOSE), torch.full_like(term_bonus, r_lose), term_bonus)
+            term_bonus = torch.where(done_now & (reason_final == TERM_LOSE), torch.full_like(term_bonus, r_lose_term), term_bonus)
             term_bonus = torch.where(done_now & (reason_final == TERM_BREAKTHROUGH), torch.full_like(term_bonus, r_defend_fail), term_bonus)
+            if timeout_term != 0.0:
+                term_bonus = torch.where(done_now & (reason_final == TERM_TIMEOUT), torch.full_like(term_bonus, timeout_term), term_bonus)
         reward = reward + term_bonus
 
         # 回合结束前的战场快照（重置前记录，供评估统计）
         time_snapshot = self.t.clone()
         alive_snapshot = self.alive
-        friendly_alive = (alive_snapshot & self.friendly_slot.unsqueeze(0)).sum(dim=1)
+        friendly_alive = (alive_snapshot & self.friendly_slot.unsqueeze(0) & self.is_mobile).sum(dim=1)
         enemy_alive = (alive_snapshot & self.enemy_slot.unsqueeze(0)).sum(dim=1)
         enemy_killed = (self.init_enemy - enemy_alive).clamp(min=0)
         friendly_lost = (self.init_friendly - friendly_alive).clamp(min=0)
+        has_prot_now = self.is_protected.any(dim=1)
+        prot_hp_snapshot = torch.where(
+            has_prot_now,
+            ((self.hp / self.max_hp.clamp(min=1e-9)) * self.is_protected.to(self.dtype)).sum(dim=1),
+            torch.ones_like(self.t),
+        )
 
         # 未终止的环境：脚本对手在 step 末尾（t = 决策时刻）重新选目标
         if not self.policy_opponent:
@@ -782,9 +836,13 @@ class TorchBattlefieldEnv:
         obs = self._observe()
         self._last_obs = obs
         if self.controlled_enemy:
-            won = done_now & ((reason_final == TERM_LOSE) | (reason_final == TERM_BREAKTHROUGH))
+            won = done_now & (reason_final == TERM_LOSE)
+            if self.breakthrough_ends:
+                won = won | (done_now & (reason_final == TERM_BREAKTHROUGH))
         else:
             won = done_now & (reason_final == TERM_WIN)
+            if self.timeout_defender_win:
+                won = won | (done_now & (reason_final == TERM_TIMEOUT))
         info = {
             "done_reason": torch.where(done_now, reason_final, torch.full_like(reason_final, TERM_NONE)),
             "won": won,
@@ -795,6 +853,7 @@ class TorchBattlefieldEnv:
             "enemy_alive": enemy_alive,
             "enemy_killed": enemy_killed,
             "friendly_lost": friendly_lost,
+            "protected_hp": prot_hp_snapshot,
         }
         return obs, reward, done_now, info
 
@@ -1029,17 +1088,23 @@ class TorchBattlefieldEnv:
         )
         self.inside_since = torch.where(alive2 & act2, inside_since_new, self.inside_since)
 
-        # 突破（敌方进入防守区）
+        # 突破（敌方进入防守区）：事件仅用于统计；新规则下不再判负，也不逐 tick 扣分
         in_defend = alive2 & enemy_w & act2 & (dist_c2 <= self.defend_radius + 1e-9)
         breakthrough = in_defend.any(dim=1)
-        tick_reward = tick_reward + (r_break if not self.controlled_enemy else -r_break) * breakthrough.float()
 
-        # 7) 终止判定（优先级 win > lose > breakthrough > timeout）
+        # 7) 终止判定（优先级 win > lose > (兼容旧规则) breakthrough > timeout）
         alive_enemy_any = (alive2 & enemy_w).any(dim=1)
-        alive_friendly_any = (alive2 & (~enemy_w)).any(dim=1)
         is_win = act & (~alive_enemy_any)
-        is_lose = act & (~is_win) & (~alive_friendly_any)
-        is_break = act & (~is_win) & (~is_lose) & breakthrough
+        if self.has_protected:
+            protected_any = (alive2 & self.is_protected).any(dim=1)
+            is_lose = act & (~protected_any) & (~is_win)
+        else:
+            alive_friendly_any = (alive2 & (~enemy_w)).any(dim=1)
+            is_lose = act & (~alive_friendly_any) & (~is_win)
+        if self.breakthrough_ends:
+            is_break = act & (~is_win) & (~is_lose) & breakthrough
+        else:
+            is_break = torch.zeros_like(is_win)
         is_timeout = act & (~is_win) & (~is_lose) & (~is_break) & (self.t >= self.max_time - self.timeout_eps)
         done = is_win | is_lose | is_break | is_timeout
         reason = torch.full((B,), TERM_NONE, dtype=torch.long, device=dev)

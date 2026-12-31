@@ -36,7 +36,7 @@ python3 evaluation/make_replay.py --config configs/warning_real_500k.yaml \
 # 训练攻击方（默认从 configs/attacker_real_500k.yaml 的 init_model 热启动，对手为 warning_real_3m 防守权重）
 python3 train.py --config configs/attacker_real_500k.yaml --out runs/warning_attacker_500k
 
-# 评估攻击方：胜率 = 突破或全灭防守方；同时统计突破率、击杀/损失、平均时间
+# 评估攻击方：胜率 = 击毁中心保护对象；同时统计防守胜率/超时/突破事件/保护对象剩余血量/击杀损失
 python3 evaluation/evaluate_attacker.py --config configs/attacker_real_500k.yaml \
     --model runs/warning_attacker_500k/model.pt --episodes 50 --out runs/warning_attacker_500k/eval.json
 
@@ -75,6 +75,36 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_direction_500k
     --out runs/warning_defender_direction_500k/eval.json
 ```
 
+### 中心保护对象与胜负规则
+
+每个场景在指挥中心生成一个友方固定建筑保护对象（`command_area.protected_target_type: protected_target`，类型定义见 `unit_types.protected_target`，血量 `command_area.defend_target_hp`，默认 100）：
+
+- 保护对象是 `STRUCTURE`：不能移动/开火、不可被己方指挥，不占己方动作槽位；可作为攻击方的合法攻击目标（攻击方对手槽位中带“建筑”标记），其血量写入全局观察第 4 维。
+- **攻击方胜利**：击毁保护对象（`terminal_reason=lose`，防守方按 `reward.defend_fail` 扣分）；仅击杀防守机动单位不算胜利。
+- **防守方胜利**：全歼攻击方（`terminal_reason=win`，`reward.win_bonus`），或超时（`terminal_reason=timeout`；`command_area.timeout_defender_win: true` 时同样按防守胜利计奖励与胜负）。
+- **不再通过突破判负**：敌方进入防御圈只产生 `enemy_breakthrough` 事件并用于统计，不再终止对局或逐 tick 扣分（`command_area.breakthrough_ends_episode: false`）。
+- 脚本攻击方优先攻击机动防守单位，全部机动单位被消灭后才攻击保护对象；策略攻击方可直接选择保护对象为目标。
+
+新规则训练配置（保留旧 `runs/` 产物，从上一版权重热启动）：
+
+```bash
+# 新规则攻击方：对阵冻结的方向动作防守策略
+python3 train.py --config configs/attacker_objective_500k.yaml --out runs/warning_attacker_objective_500k
+python3 evaluation/evaluate_attacker.py --config configs/attacker_objective_500k.yaml \
+    --model runs/warning_attacker_objective_500k/model.pt \
+    --opponent runs/warning_defender_direction_500k/model.pt --episodes 50 \
+    --out runs/warning_attacker_objective_500k/eval.json
+
+# 新规则防守方：对阵冻结的新规则攻击策略
+python3 train.py --config configs/defender_objective_500k.yaml --out runs/warning_defender_objective_500k
+python3 evaluation/evaluate_attacker.py --config configs/defender_objective_500k.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_objective_500k/model.pt \
+    --opponent runs/warning_attacker_objective_500k/model.pt --episodes 50 \
+    --out runs/warning_defender_objective_500k/eval.json
+```
+
+评估列：`att_win` 攻击方击毁保护对象；`def_win` 防守方全歼攻击方或超时；`att_wipe` 攻击方全灭；`timeout` 超时；`breakthr` 对局中出现过敌方进入防御圈；`prot_hp` 保护对象平均剩余血量；`kills/lost` 为防守方/攻击方单位的平均损失。
+
 ## 目录
 
 ```text
@@ -111,6 +141,8 @@ awacs-training/
 ├── configs/warning_real_500k.yaml # 预警圈 + 移动射击/回防等更真实机动规则，500k 步
 ├── configs/warning_direction_500k.yaml # 同上，启用 8 方向移动动作与前方阻挡
 ├── configs/defender_direction_500k.yaml # 防守方启用 8 方向移动动作，对阵方向动作攻击策略
+├── configs/attacker_objective_500k.yaml # 新规则（中心保护对象/超时判防守胜/突破不判负）攻击方
+├── configs/defender_objective_500k.yaml # 新规则防守方
 ├── tests/
 ├── train.py
 ├── evaluate.py

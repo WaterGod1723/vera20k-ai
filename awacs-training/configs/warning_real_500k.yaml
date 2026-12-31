@@ -27,7 +27,13 @@ command_area:
   radius: 20.0
   warning_radius: 24.0
   defend_radius: 7.0
+  # 中心保护对象：unit_types 中的建筑类型名；留空不生成保护对象（旧规则兼容）
+  protected_target_type: protected_target
   defend_target_hp: 100.0
+  # 敌方进入防御圈是否直接判负（突破）；新规则下不算胜利
+  breakthrough_ends_episode: false
+  # 超时是否判定为防守方胜利
+  timeout_defender_win: true
   # 目标可选范围：inside=仅指挥区域内；buffer=区域+target_buffer 缓冲；all=全图
   target_zone: inside
   target_buffer: 8.0
@@ -179,3 +185,16 @@ unit_types:
     threat: 4.0
     radius: 0.0
     fire_on_move: true
+  protected_target:
+    domain: GROUND
+    category: STRUCTURE
+    allowed_teams: [FRIENDLY]
+    max_hp: 100.0
+    speed: 0.0
+    attack_range: 0.0
+    damage: 0.0
+    attack_cooldown: 1.0
+    attackable_domains: []
+    threat: 0.0
+    radius: 0.0
+    fire_on_move: false

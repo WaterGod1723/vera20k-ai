@@ -24,7 +24,8 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(meta["seed"], 7)
         self.assertIn(meta["result"]["terminal_reason"], ["win", "lose", "breakthrough", "timeout"])
         self.assertGreater(len(meta["frames"]), 1)
-        self.assertEqual(len(meta["units"]), 6)
+        self.assertEqual(len(meta["units"]), 7)  # 3 己方 + 3 敌方 + 1 中心保护对象
+        self.assertIn("protected_target", [u["type"] for u in meta["units"]])
         self.assertGreaterEqual(len(meta["units"]), 0)
         for row in meta["frames"][0]["u"]:
             self.assertEqual(len(row), 5)

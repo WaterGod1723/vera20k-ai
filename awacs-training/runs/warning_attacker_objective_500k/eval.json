@@ -1,0 +1,137 @@
+{
+  "policy": "attacker:runs/warning_attacker_objective_500k/model.pt vs defender:runs/warning_defender_direction_500k/model.pt",
+  "scenarios": {
+    "tank_vs_tank": {
+      "episodes": 50,
+      "attacker_win_rate": 0.94,
+      "breakthrough_rate": 1.0,
+      "defender_win_rate": 0.06,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.06,
+      "avg_protected_hp": 0.04061036348342895,
+      "avg_time": 39.74992851257324,
+      "avg_attacker_kills": 0.58,
+      "avg_attacker_lost": 0.72
+    },
+    "mixed_aa_vs_air": {
+      "episodes": 50,
+      "attacker_win_rate": 0.98,
+      "breakthrough_rate": 0.98,
+      "defender_win_rate": 0.02,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.02,
+      "avg_protected_hp": 0.02,
+      "avg_time": 35.53397087097168,
+      "avg_attacker_kills": 1.26,
+      "avg_attacker_lost": 1.94
+    },
+    "friendly_advantage": {
+      "episodes": 50,
+      "attacker_win_rate": 0.48,
+      "breakthrough_rate": 0.82,
+      "defender_win_rate": 0.52,
+      "attacker_wipe_rate": 0.06,
+      "timeout_rate": 0.46,
+      "avg_protected_hp": 0.48985076904296876,
+      "avg_time": 77.5173734664917,
+      "avg_attacker_kills": 0.7,
+      "avg_attacker_lost": 1.4
+    },
+    "enemy_advantage": {
+      "episodes": 50,
+      "attacker_win_rate": 0.34,
+      "breakthrough_rate": 1.0,
+      "defender_win_rate": 0.66,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.66,
+      "avg_protected_hp": 0.5539656317979097,
+      "avg_time": 88.69717601776124,
+      "avg_attacker_kills": 1.66,
+      "avg_attacker_lost": 0.8
+    },
+    "multi_direction": {
+      "episodes": 50,
+      "attacker_win_rate": 0.76,
+      "breakthrough_rate": 0.98,
+      "defender_win_rate": 0.24,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.24,
+      "avg_protected_hp": 0.24,
+      "avg_time": 57.89366104125977,
+      "avg_attacker_kills": 1.36,
+      "avg_attacker_lost": 1.2
+    },
+    "artillery_priority": {
+      "episodes": 50,
+      "attacker_win_rate": 0.9,
+      "breakthrough_rate": 0.94,
+      "defender_win_rate": 0.1,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.1,
+      "avg_protected_hp": 0.08564015865325927,
+      "avg_time": 42.18986328125,
+      "avg_attacker_kills": 1.96,
+      "avg_attacker_lost": 1.4
+    },
+    "after_losses": {
+      "episodes": 50,
+      "attacker_win_rate": 1.0,
+      "breakthrough_rate": 1.0,
+      "defender_win_rate": 0.0,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.0,
+      "avg_protected_hp": 0.0,
+      "avg_time": 32.31602718353272,
+      "avg_attacker_kills": 1.1,
+      "avg_attacker_lost": 0.3
+    },
+    "mirror_tank": {
+      "episodes": 50,
+      "attacker_win_rate": 1.0,
+      "breakthrough_rate": 1.0,
+      "defender_win_rate": 0.0,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.0,
+      "avg_protected_hp": 0.0,
+      "avg_time": 33.60601783752441,
+      "avg_attacker_kills": 0.96,
+      "avg_attacker_lost": 0.96
+    },
+    "mirror_mixed": {
+      "episodes": 50,
+      "attacker_win_rate": 0.78,
+      "breakthrough_rate": 0.8,
+      "defender_win_rate": 0.22,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.22,
+      "avg_protected_hp": 0.2027408719062805,
+      "avg_time": 56.01770782470703,
+      "avg_attacker_kills": 1.08,
+      "avg_attacker_lost": 1.4
+    },
+    "random": {
+      "episodes": 50,
+      "attacker_win_rate": 0.7,
+      "breakthrough_rate": 0.88,
+      "defender_win_rate": 0.3,
+      "attacker_wipe_rate": 0.0,
+      "timeout_rate": 0.3,
+      "avg_protected_hp": 0.2541719546914101,
+      "avg_time": 65.46752151489258,
+      "avg_attacker_kills": 1.2,
+      "avg_attacker_lost": 1.34
+    }
+  },
+  "overall": {
+    "episodes": 500,
+    "attacker_win_rate": 0.788,
+    "breakthrough_rate": 0.94,
+    "defender_win_rate": 0.212,
+    "attacker_wipe_rate": 0.006,
+    "timeout_rate": 0.206,
+    "avg_protected_hp": 0.18869797495752574,
+    "avg_time": 52.89892475509644,
+    "avg_attacker_kills": 1.186,
+    "avg_attacker_lost": 1.146
+  }
+}

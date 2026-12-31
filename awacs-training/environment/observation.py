@@ -11,7 +11,14 @@ from .units import AreaState, Category, Status, Team, Unit, threat_score
 
 
 def observation_dims(cfg: Dict) -> Dict[str, int]:
-    n_types = len(deep_get(cfg, "unit_types", {}) or {})
+    # 只有机动单位进入类型 one-hot；固定建筑（如中心保护对象）由位置/建筑标记/全局血量表达，
+    # 不改变既有观察维度，旧权重可继续加载。
+    raw_types = deep_get(cfg, "unit_types", {}) or {}
+    n_types = sum(
+        1
+        for item in raw_types.values()
+        if str(item.get("category", "MOBILE")).upper() == "MOBILE"
+    )
     return {
         "max_friendly": int(deep_get(cfg, "action.max_friendly_slots", 12)),
         "max_enemy": int(deep_get(cfg, "action.max_enemy_slots", 12)),
@@ -61,7 +68,7 @@ def build_observation(field) -> Dict:
     dims = observation_dims(cfg)
     F, E = dims["max_friendly"], dims["max_enemy"]
     specs = field.specs
-    type_names = sorted(specs.keys())
+    type_names = sorted(name for name, spec in specs.items() if spec.category is Category.MOBILE)
     ps = float(deep_get(cfg, "simulation.pos_scale", 30.0))
     ss = float(deep_get(cfg, "simulation.speed_scale", 3.0))
     rs = float(deep_get(cfg, "simulation.range_scale", 10.0))
@@ -131,7 +138,9 @@ def build_observation(field) -> Dict:
             field.t / max_time,
             field.warning_radius / ps,
             field.defend_radius / ps,
-            1.0,  # 防守目标血量（抽象计量，未启用建筑实体时恒为 1）
+            (field.protected_target.hp / field.protected_target.max_hp)
+            if field.protected_target is not None and field.protected_target.max_hp > 0
+            else 1.0,
             n_friendly_alive / float(F),
             min(1.0, n_enemy_all / float(E)),
             high_threat_present,

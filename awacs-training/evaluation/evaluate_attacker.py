@@ -21,6 +21,8 @@ import math
 import os
 import sys
 
+import numpy as np
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -58,6 +60,8 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
     max_steps = int(math.ceil(max_time / decision_interval)) + 2
     pending = set(range(B))
     results = [None] * B
+    ever_breakthrough = np.zeros(B, dtype=bool)
+    last_prot_hp = np.ones(B, dtype=np.float64)
     for _ in range(max_steps):
         if not pending:
             break
@@ -68,6 +72,10 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
             act = policy.act_tensors(obs, deterministic=True)["actions"]
             opp_act = opponent.act_tensors(env.opp_obs, deterministic=True)["actions"]
             obs, _, done, info = env.step(act, opponent_actions=opp_act)
+        if "breakthrough" in info:
+            ever_breakthrough |= info["breakthrough"].cpu().numpy().astype(bool)
+        if "protected_hp" in info:
+            last_prot_hp = info["protected_hp"].cpu().numpy().astype(np.float64)
         done_envs = info["done_envs"].tolist()
         for i in done_envs:
             if i not in pending:
@@ -78,9 +86,18 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
                 "time": float(info["time"][i]),
                 "attacker_kills": int(info["friendly_lost"][i]),
                 "attacker_lost": int(info["enemy_killed"][i]),
+                "breakthrough": bool(ever_breakthrough[i]),
+                "protected_hp": float(info["protected_hp"][i]),
             }
     for i in pending:
-        results[i] = {"reason": TERM_TIMEOUT, "time": max_time, "attacker_kills": 0, "attacker_lost": 0}
+        results[i] = {
+            "reason": TERM_TIMEOUT,
+            "time": max_time,
+            "attacker_kills": 0,
+            "attacker_lost": 0,
+            "breakthrough": bool(ever_breakthrough[i]),
+            "protected_hp": float(last_prot_hp[i]),
+        }
     return results
 
 
@@ -91,11 +108,14 @@ def summarize(records):
         return {}
     return {
         "episodes": n,
-        "attacker_win_rate": sum(1 for r in records if r["reason"] in (TERM_BREAKTHROUGH, TERM_LOSE)) / n,
-        "breakthrough_rate": sum(1 for r in records if r["reason"] == TERM_BREAKTHROUGH) / n,
-        "defender_wipe_rate": sum(1 for r in records if r["reason"] == TERM_LOSE) / n,
-        "defender_win_rate": sum(1 for r in records if r["reason"] == TERM_WIN) / n,
+        # 攻击方胜利 = 击毁中心保护对象（TERM_LOSE，防守方判负）
+        "attacker_win_rate": sum(1 for r in records if r["reason"] == TERM_LOSE) / n,
+        "breakthrough_rate": sum(1 for r in records if r.get("breakthrough", False)) / n,
+        # 防守方胜利 = 全歼攻击方，或超时（新规则超时算防守方胜利）
+        "defender_win_rate": sum(1 for r in records if r["reason"] in (TERM_WIN, TERM_TIMEOUT)) / n,
+        "attacker_wipe_rate": sum(1 for r in records if r["reason"] == TERM_WIN) / n,
         "timeout_rate": sum(1 for r in records if r["reason"] == TERM_TIMEOUT) / n,
+        "avg_protected_hp": sum(r.get("protected_hp", 0.0) for r in records) / n,
         "avg_time": sum(r["time"] for r in records) / n,
         "avg_attacker_kills": sum(r["attacker_kills"] for r in records) / n,
         "avg_attacker_lost": sum(r["attacker_lost"] for r in records) / n,
@@ -104,36 +124,38 @@ def summarize(records):
 
 def format_report(report):
     lines = []
-    header = "%-22s %4s %8s %8s %8s %8s %8s %7s %7s" % (
-        "scenario", "eps", "att_win", "breakthr", "wipe", "def_win", "timeout", "kills", "lost"
+    header = "%-22s %4s %7s %7s %7s %7s %7s %7s %7s %7s" % (
+        "scenario", "eps", "att_win", "def_win", "att_wipe", "timeout", "breakthr", "prot_hp", "kills", "lost"
     )
     lines.append(header)
     for name, s in report["scenarios"].items():
         lines.append(
-            "%-22s %4d %8.2f %8.2f %8.2f %8.2f %8.2f %7.2f %7.2f"
+            "%-22s %4d %7.2f %7.2f %7.2f %7.2f %7.2f %7.2f %7.2f %7.2f"
             % (
                 name,
                 s["episodes"],
                 s["attacker_win_rate"],
-                s["breakthrough_rate"],
-                s["defender_wipe_rate"],
                 s["defender_win_rate"],
+                s["attacker_wipe_rate"],
                 s["timeout_rate"],
+                s["breakthrough_rate"],
+                s["avg_protected_hp"],
                 s["avg_attacker_kills"],
                 s["avg_attacker_lost"],
             )
         )
     o = report["overall"]
     lines.append(
-        "%-22s %4d %8.3f %8.3f %8.3f %8.3f %8.3f %7.2f %7.2f"
+        "%-22s %4d %7.3f %7.3f %7.3f %7.3f %7.3f %7.3f %7.2f %7.2f"
         % (
             "OVERALL",
             o["episodes"],
             o["attacker_win_rate"],
-            o["breakthrough_rate"],
-            o["defender_wipe_rate"],
             o["defender_win_rate"],
+            o["attacker_wipe_rate"],
             o["timeout_rate"],
+            o["breakthrough_rate"],
+            o["avg_protected_hp"],
             o["avg_attacker_kills"],
             o["avg_attacker_lost"],
         )

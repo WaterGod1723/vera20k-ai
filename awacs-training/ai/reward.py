@@ -24,6 +24,8 @@ class RewardCalculator:
         self.time_penalty_per_second = float(rw.get("time_penalty_per_second", -0.02))
         self.win_bonus = float(rw.get("win_bonus", 20.0))
         self.lose_penalty = float(rw.get("lose_penalty", -20.0))
+        self.has_protected_target = bool(deep_get(cfg, "command_area.protected_target_type", "") or "")
+        self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.use_normalize = bool(rw.get("normalize", True))
         self.normalize_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
 
@@ -40,7 +42,8 @@ class RewardCalculator:
                 elif event.get("team") == "FRIENDLY":
                     reward += self.friendly_loss
             elif etype == "enemy_breakthrough":
-                reward += self.breakthrough
+                # 突破防御圈不再直接判负，也不再逐 tick 扣分；事件仅用于回放/统计
+                continue
             elif etype == "command_rejected":
                 if event.get("reason") == "switch_cooldown":
                     reward += self.invalid_switch
@@ -54,9 +57,12 @@ class RewardCalculator:
         if terminal == "win":
             return self.win_bonus
         if terminal == "lose":
-            return self.lose_penalty
+            # 有中心保护对象时，保护对象被击毁即防守失败；无保护对象沿用旧的全灭判负
+            return self.defend_fail if self.has_protected_target else self.lose_penalty
         if terminal == "breakthrough":
             return self.defend_fail
+        if terminal == "timeout" and self.timeout_defender_win:
+            return self.win_bonus
         return 0.0
 
     def scale(self, value: float) -> float:

@@ -88,7 +88,7 @@ def record_episode(cfg, policy, scenario, seed):
         "scenario": scenario,
         "seed": seed,
         "terminal_reason": last_info.get("terminal_reason"),
-        "won": last_info.get("terminal_reason") == "win",
+        "won": bool(last_info.get("won", False)),
         "time": round(field.t, 2),
         "decisions": env.metrics.get("decisions"),
         "enemy_killed": env.metrics.get("enemy_killed"),
@@ -182,7 +182,7 @@ const uy = r => (H - 2 * pad) / (maxY - minY) * r;
 document.getElementById('title').textContent = 'AWACS 对局回放 · ' + P.scenario;
 const res = P.result;
 document.getElementById('subtitle').textContent =
-  'seed=' + P.seed + ' · 结果：' + ({win:'胜利', lose:'全灭', breakthrough:'被突破', timeout:'超时'}[res.terminal_reason] || res.terminal_reason) +
+  'seed=' + P.seed + ' · 结果：' + ({win:'防守方胜利', lose:'保护对象被毁', breakthrough:'被突破', timeout:'超时（防守方胜）'}[res.terminal_reason] || res.terminal_reason) +
   ' · 用时 ' + res.time.toFixed(1) + 's · 决策 ' + res.decisions + ' 次 · 击杀 ' + res.enemy_killed + ' · 己方损失 ' + res.friendly_lost;
 
 function drawFrame(i) {
