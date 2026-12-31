@@ -324,6 +324,25 @@ class Battlefield:
                     unit.area_state = AreaState.LEFT
             if unit.team is Team.ENEMY and self.in_defend_zone(unit):
                 events.append({"type": "enemy_breakthrough", "unit_id": unit.id})
+        # 奖励塑形所需区域统计：存活敌方在预警圈内数量、存活己方机动单位在防御圈外数量
+        enemy_inside = 0
+        friendly_outside_defend = 0
+        for uid in sorted(units):
+            unit = units[uid]
+            if not unit.alive:
+                continue
+            if unit.team is Team.ENEMY and unit.area_state is AreaState.INSIDE:
+                enemy_inside += 1
+            elif (
+                unit.team is Team.FRIENDLY
+                and unit.category is Category.MOBILE
+                and not self.in_defend_zone(unit)
+            ):
+                friendly_outside_defend += 1
+        if enemy_inside:
+            events.append({"type": "enemy_in_warning", "count": enemy_inside, "dt": dt})
+        if friendly_outside_defend:
+            events.append({"type": "defender_outside_defend", "count": friendly_outside_defend, "dt": dt})
         return events
 
     def snapshot_units(self) -> List[Dict]:

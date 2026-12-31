@@ -33,6 +33,10 @@ command_area:
   # 中心保护对象：unit_types 中的建筑类型名；留空不生成保护对象（旧规则兼容）
   protected_target_type: protected_target
   defend_target_hp: 100.0
+  # 预警圈内随机次级被保护固定目标（1~5 个），不影响胜负；丢失时惩罚防守方、奖励攻击方
+  secondary_target_type: secondary_target
+  secondary_target_count_range: [1, 5]
+  secondary_target_radius_range: [8.0, 22.0]
   # 敌方进入防御圈是否直接判负（突破）；新规则下不算胜利
   breakthrough_ends_episode: false
   # 超时是否判定为防守方胜利
@@ -51,10 +55,10 @@ decision:
   trigger_events: [enemy_entered, enemy_high_threat, friendly_died, target_lost]
 
 action:
-  # torch 向量化环境把中心保护对象放在己方槽内，20 个机动单位 + 1 个保护对象需要 21 个己方槽；
-  # 双侧策略对手要求 F==E，因此敌方也取 21（多出的槽位由 padding mask 屏蔽）。
-  max_friendly_slots: 21
-  max_enemy_slots: 21
+  # 20 个机动单位 + 1 个中心保护对象 + 最多 5 个次级保护目标需要 26 个槽位；
+  # torch 向量化环境把保护对象放在己方槽内，双侧策略对手要求 F==E，因此敌方也取 26。
+  max_friendly_slots: 26
+  max_enemy_slots: 26
   # 方向移动动作（角度：0=+x，逆时针）；敌我双方使用相同动作空间，目标分配与方向移动互斥
   move_directions_deg: [0, 45, 90, 135, 180, 225, 270, 315]
   # 方向前进时前方走廊（前向距离 / 横向半宽）内存在任意存活单位（敌我均算）则本 tick 停止前进
@@ -81,6 +85,14 @@ reward:
   damage_dealt: 0.05
   # 每次成功设置方向移动命令的奖励（负值为成本，抑制频繁放弃攻击目标）
   direction_command: -0.2
+  # 防守方把存活攻击方赶出预警圈（圈内 -> 圈外）的奖励
+  enemy_expelled: 2.0
+  # 防守方单位移动到预警圈方向（离开防御圈）的惩罚，按单位·秒计
+  defender_outside_defend: -0.05
+  # 攻击方单位滞留在预警圈内的奖励，按单位·秒计（防守方视角对称取负）
+  attacker_in_warning: 0.05
+  # 次级被保护固定目标被击毁时防守方的额外惩罚（攻击方获得对称正奖励）
+  protected_target_lost: -10.0
   normalize: true
   normalize_scale: 30.0
 
@@ -210,6 +222,19 @@ unit_types:
     threat: 4.0
     radius: 0.0
     fire_on_move: true
+  secondary_target:
+    domain: GROUND
+    category: STRUCTURE
+    allowed_teams: [FRIENDLY]
+    max_hp: 100.0
+    speed: 0.0
+    attack_range: 0.0
+    damage: 0.0
+    attack_cooldown: 1.0
+    attackable_domains: []
+    threat: 0.0
+    radius: 0.0
+    fire_on_move: false
   protected_target:
     domain: GROUND
     category: STRUCTURE

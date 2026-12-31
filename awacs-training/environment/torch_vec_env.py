@@ -102,6 +102,12 @@ class TorchBattlefieldEnv:
                 "command_area.protected_target_type 未在 unit_types 中定义: %s" % self.protected_target_type
             )
         self.has_protected = bool(self.protected_target_type)
+        self.secondary_target_type = str(deep_get(cfg, "command_area.secondary_target_type", "") or "")
+        if self.secondary_target_type and self.secondary_target_type not in self.specs:
+            raise ValueError(
+                "command_area.secondary_target_type 未在 unit_types 中定义: %s" % self.secondary_target_type
+            )
+        self.has_secondary = bool(self.secondary_target_type)
         self.breakthrough_ends = bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False))
         self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.min_x = float(deep_get(cfg, "battlefield.min_x", -30.0))
@@ -168,6 +174,7 @@ class TorchBattlefieldEnv:
         self.is_mobile = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.is_structure = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.is_protected = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
+        self.is_secondary = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.assigned = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
         self.current = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
         self.dir_index = torch.full((self.B, self.N), -1, dtype=torch.long, device=self.device)
@@ -249,6 +256,7 @@ class TorchBattlefieldEnv:
         is_mobile = np.zeros((K, self.N), bool)
         is_structure = np.zeros((K, self.N), bool)
         is_protected = np.zeros((K, self.N), bool)
+        is_secondary = np.zeros((K, self.N), bool)
         init_f = np.zeros(K, dtype=np.int64)
         init_e = np.zeros(K, dtype=np.int64)
 
@@ -271,14 +279,14 @@ class TorchBattlefieldEnv:
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                    is_mobile, is_structure, is_protected,
+                    is_mobile, is_structure, is_protected, is_secondary,
                 )
             for j, item in enumerate(enemy):
                 slot = self.F + j
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                    is_mobile, is_structure, is_protected,
+                    is_mobile, is_structure, is_protected, is_secondary,
                 )
 
         dev = self.device
@@ -302,6 +310,7 @@ class TorchBattlefieldEnv:
         self.is_mobile[idx] = to(is_mobile, torch.bool)
         self.is_structure[idx] = to(is_structure, torch.bool)
         self.is_protected[idx] = to(is_protected, torch.bool)
+        self.is_secondary[idx] = to(is_secondary, torch.bool)
         self.targetable[idx] = True
         self.assigned[idx] = -1
         self.current[idx] = -1
@@ -320,7 +329,7 @@ class TorchBattlefieldEnv:
 
     def _fill_unit_row(self, r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                        attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                       is_mobile, is_structure, is_protected):
+                       is_mobile, is_structure, is_protected, is_secondary):
         spec = self.specs[item["type"]]
         ti = self.type_to_idx[item["type"]]
         exists[r, slot] = True
@@ -341,6 +350,7 @@ class TorchBattlefieldEnv:
         is_mobile[r, slot] = spec.category is Category.MOBILE
         is_structure[r, slot] = spec.category is Category.STRUCTURE
         is_protected[r, slot] = item["type"] == self.protected_target_type
+        is_secondary[r, slot] = item["type"] == self.secondary_target_type
         inside = self._inside_np(item["x"], item["y"])
         area_state[r, slot] = 1 if inside else 0
         inside_since[r, slot] = 0.0 if inside else -1.0
@@ -374,6 +384,7 @@ class TorchBattlefieldEnv:
                     "max_hp": float(self.max_hp[0, slot]),
                     "category": self.specs[tname].category.value,
                     "protected": bool(self.is_protected[0, slot]),
+                    "secondary_protected": bool(self.is_secondary[0, slot]),
                 }
             )
         return units
@@ -406,6 +417,8 @@ class TorchBattlefieldEnv:
                 meta = self.trace_meta[slot]
                 if meta.get("protected"):
                     events.append("保护对象被摧毁")
+                elif meta.get("secondary_protected"):
+                    events.append("次级保护目标被摧毁")
                 else:
                     side = "敌方" if meta["team"] == "ENEMY" else "己方"
                     events.append("%s %s 阵亡" % (side, meta["type"]))
@@ -824,6 +837,10 @@ class TorchBattlefieldEnv:
         r_lose = float(rw.get("lose_penalty", -20.0))
         r_damage = float(rw.get("damage_dealt", 0.0))
         r_direction = float(rw.get("direction_command", 0.0))
+        r_enemy_expelled = float(rw.get("enemy_expelled", 0.0))
+        r_defender_outside = float(rw.get("defender_outside_defend", 0.0))
+        r_attacker_in_warning = float(rw.get("attacker_in_warning", 0.0))
+        r_protect_loss = float(rw.get("protected_target_lost", 0.0))
         use_norm = bool(rw.get("normalize", True))
         norm_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
 
@@ -858,7 +875,10 @@ class TorchBattlefieldEnv:
         for _tick in range(self.ticks_per_step):
             trace_active = self.trace_enabled and bool(active[0])
             prev_alive0 = self.alive[0].clone() if trace_active else None
-            tick_reward, tick_break, tick_done, tick_reason = self._tick(active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage)
+            tick_reward, tick_break, tick_done, tick_reason = self._tick(
+                active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage,
+                r_enemy_expelled, r_defender_outside, r_attacker_in_warning, r_protect_loss,
+            )
             reward = reward + tick_reward
             breakthrough_happened |= tick_break
             done_now |= tick_done
@@ -940,7 +960,10 @@ class TorchBattlefieldEnv:
         return obs, reward, done_now, info
 
     # ------------------------------------------------------------------ 单 tick
-    def _tick(self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage=0.0):
+    def _tick(
+        self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage=0.0,
+        r_enemy_expelled=0.0, r_defender_outside=0.0, r_attacker_in_warning=0.0, r_protect_loss=0.0,
+    ):
         dev = self.device
         B, F, E, N = self.B, self.F, self.E, self.N
         act = active
@@ -1155,6 +1178,12 @@ class TorchBattlefieldEnv:
             else:
                 own_dealt = dealt[:, self.friendly_slot, :].sum(dim=(1, 2))
             tick_reward = tick_reward + r_damage * own_dealt
+        if r_protect_loss != 0.0 and self.has_secondary:
+            died_secondary = (died & self.is_secondary & (~enemy_w)).float().sum(dim=1)
+            if self.controlled_enemy:
+                tick_reward = tick_reward + (-r_protect_loss) * died_secondary
+            else:
+                tick_reward = tick_reward + r_protect_loss * died_secondary
         tick_reward = tick_reward + r_time * self.dt * act.float()
 
         # 6) 区域归属与事件
@@ -1176,6 +1205,24 @@ class TorchBattlefieldEnv:
             torch.where(left, torch.full_like(self.inside_since, -1.0), self.inside_since),
         )
         self.inside_since = torch.where(alive2 & act2, inside_since_new, self.inside_since)
+
+        # 预警圈交互塑形：按行动方视角（controlled_enemy 表示控制攻击方）
+        if r_enemy_expelled != 0.0 or r_attacker_in_warning != 0.0 or r_defender_outside != 0.0:
+            friendly_w = ~enemy_w
+            enemy_inside = (alive2 & enemy_w & inside & act2).float().sum(dim=1)
+            left_enemy = (alive2 & enemy_w & left & act2).float().sum(dim=1)
+            outside_defend = (
+                alive2 & friendly_w & self.is_mobile & act2
+                & (dist_c2 > self.defend_radius + 1e-9)
+            ).float().sum(dim=1)
+            if self.controlled_enemy:
+                tick_reward = tick_reward - r_enemy_expelled * left_enemy
+                tick_reward = tick_reward + r_attacker_in_warning * enemy_inside * self.dt
+                tick_reward = tick_reward - r_defender_outside * outside_defend * self.dt
+            else:
+                tick_reward = tick_reward + r_enemy_expelled * left_enemy
+                tick_reward = tick_reward - r_attacker_in_warning * enemy_inside * self.dt
+                tick_reward = tick_reward + r_defender_outside * outside_defend * self.dt
 
         # 突破（敌方进入防守区）：事件仅用于统计；新规则下不再判负，也不逐 tick 扣分
         in_defend = alive2 & enemy_w & act2 & (dist_c2 <= self.defend_radius + 1e-9)

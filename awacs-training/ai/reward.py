@@ -28,6 +28,14 @@ class RewardCalculator:
         self.damage_dealt = float(rw.get("damage_dealt", 0.0))
         # 方向移动命令成本（负数表示惩罚），避免频繁放弃目标改为方向移动
         self.direction_command = float(rw.get("direction_command", 0.0))
+        # 预警圈交互塑形（默认 0 保持旧行为）
+        self.enemy_expelled = float(rw.get("enemy_expelled", 0.0))
+        self.defender_outside_defend = float(rw.get("defender_outside_defend", 0.0))
+        self.attacker_in_warning = float(rw.get("attacker_in_warning", 0.0))
+        self.protected_target_lost = float(rw.get("protected_target_lost", 0.0))
+        self.secondary_target_type = str(
+            deep_get(cfg, "command_area.secondary_target_type", "") or ""
+        )
         self.has_protected_target = bool(deep_get(cfg, "command_area.protected_target_type", "") or "")
         self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.use_normalize = bool(rw.get("normalize", True))
@@ -46,6 +54,15 @@ class RewardCalculator:
                 # 方向动作与目标分配互斥，设置为方向时计一次命令成本
                 if event.get("direction") is not None:
                     reward += self.direction_command
+            elif etype == "enemy_left":
+                # 防守方把存活敌方赶出预警圈（敌方从圈内移到圈外）
+                reward += self.enemy_expelled
+            elif etype == "enemy_in_warning":
+                # 攻击方滞留在预警圈内：防守方视角为负塑形
+                reward -= self.attacker_in_warning * float(event.get("count", 0)) * float(event.get("dt", 0.0))
+            elif etype == "defender_outside_defend":
+                # 防守方移动到预警圈方向（离开防御圈）：按单位/时间惩罚
+                reward += self.defender_outside_defend * float(event.get("count", 0)) * float(event.get("dt", 0.0))
             elif etype == "unit_died":
                 if event.get("team") == "ENEMY":
                     reward += self.enemy_kill
@@ -53,6 +70,9 @@ class RewardCalculator:
                         reward += self.high_threat_bonus
                 elif event.get("team") == "FRIENDLY":
                     reward += self.friendly_loss
+                    if self.secondary_target_type and event.get("unit_type") == self.secondary_target_type:
+                        # 次级被保护目标被击毁：防守方额外惩罚（攻击方奖励在 torch 视角中对称发放）
+                        reward += self.protected_target_lost
             elif etype == "enemy_breakthrough":
                 # 突破防御圈不再直接判负，也不再逐 tick 扣分；事件仅用于回放/统计
                 continue

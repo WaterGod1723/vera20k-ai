@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from .config import deep_get
+from .config import deep_get, resolve_warning_radius
 from .units import Team
 
 
@@ -225,6 +225,67 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
                 "damage_scale": 1.0,
             }
         )
+
+    # 预警圈内的次级被保护固定目标：数量随机，不影响胜负，被击毁只触发保护奖惩
+    secondary_type = str(deep_get(cfg, "command_area.secondary_target_type", "") or "")
+    if secondary_type:
+        unit_types_cfg = deep_get(cfg, "unit_types", {}) or {}
+        if secondary_type not in unit_types_cfg:
+            raise ValueError(
+                "command_area.secondary_target_type 未在 unit_types 中定义: %s" % secondary_type
+            )
+        spec = unit_types_cfg[secondary_type]
+        if str(spec.get("category", "MOBILE")).upper() != "STRUCTURE":
+            raise ValueError("command_area.secondary_target_type 必须是 STRUCTURE 类型")
+        count_range = deep_get(cfg, "command_area.secondary_target_count_range", [0, 0])
+        if not isinstance(count_range, (list, tuple)) or len(count_range) != 2:
+            raise ValueError("command_area.secondary_target_count_range 必须是 [min, max]")
+        lo, hi = int(count_range[0]), int(count_range[1])
+        if lo < 0 or hi < lo:
+            raise ValueError("command_area.secondary_target_count_range 必须满足 0 <= min <= max")
+        if hi > 0:
+            warning_radius = resolve_warning_radius(cfg)
+            defend_radius = float(deep_get(cfg, "command_area.defend_radius", 5.0))
+            radius_range = deep_get(
+                cfg,
+                "command_area.secondary_target_radius_range",
+                [min(defend_radius, warning_radius), max(0.0, warning_radius - 1.0)],
+            )
+            if not isinstance(radius_range, (list, tuple)) or len(radius_range) != 2:
+                raise ValueError("command_area.secondary_target_radius_range 必须是 [min, max]")
+            rmin, rmax = float(radius_range[0]), float(radius_range[1])
+            if rmin < 0.0 or rmax < rmin or rmax > warning_radius + 1e-9:
+                raise ValueError(
+                    "command_area.secondary_target_radius_range 必须位于预警圈内且满足 0 <= min <= max"
+                )
+            base_hp = float(spec.get("max_hp", 100.0))
+            target_hp = float(deep_get(cfg, "command_area.secondary_target_hp", base_hp))
+            if target_hp <= 0:
+                raise ValueError("command_area.secondary_target_hp 必须大于 0")
+            count = int(rng.integers(lo, hi + 1))
+            occupied = [(center_x, center_y)] + [(u["x"], u["y"]) for u in units if u["team"] is Team.FRIENDLY]
+            min_gap = float(deep_get(cfg, "command_area.secondary_target_min_gap", 2.0))
+            for _ in range(count):
+                x = y = 0.0
+                for _attempt in range(100):
+                    angle = float(rng.uniform(0.0, 2.0 * math.pi))
+                    radius = float(rng.uniform(rmin, rmax))
+                    x = center_x + radius * math.cos(angle)
+                    y = center_y + radius * math.sin(angle)
+                    if all((x - ox) ** 2 + (y - oy) ** 2 >= min_gap ** 2 for ox, oy in occupied):
+                        break
+                occupied.append((x, y))
+                units.append(
+                    {
+                        "team": Team.FRIENDLY,
+                        "type": secondary_type,
+                        "x": x,
+                        "y": y,
+                        "hp_scale": target_hp / base_hp,
+                        "speed_scale": 1.0,
+                        "damage_scale": 1.0,
+                    }
+                )
 
     return {
         "name": name,

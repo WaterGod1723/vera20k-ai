@@ -193,9 +193,12 @@ class App:
         self.defenders = {m["id"]: m for m in self.models["defenders"]}
 
     def _max_mobile_units(self, side: str) -> int:
-        """机动单位上限：槽位预留 1 个给中心保护对象（存在时），不把保护对象计入数量。"""
+        """机动单位上限：扣掉中心保护对象与次级保护目标占用的槽位。"""
         slots = int(deep_get(self.cfg, "action.max_%s_slots" % side, 12))
         reserved = 1 if deep_get(self.cfg, "command_area.protected_target_type", None) else 0
+        if deep_get(self.cfg, "command_area.secondary_target_type", None):
+            count_range = deep_get(self.cfg, "command_area.secondary_target_count_range", [0, 0])
+            reserved += max(0, int(count_range[1]))
         return max(1, slots - reserved)
 
     def _default(self, items: List[Dict[str, str]], preferred: str) -> Optional[str]:
@@ -321,7 +324,7 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
 <div class="wrap">
   <div class="card">
     <h1>AWACS 模拟对局</h1>
-    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~20 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
+    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~20 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）；预警圈内还会随机生成 1~5 个次级保护目标，不影响胜负。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
     <div class="controls">
       <label class="field">攻击方策略<select id="attacker"></select></label>
       <label class="field">防守方策略<select id="defender"></select></label>
@@ -350,6 +353,7 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
       <span><span class="dot" style="background:var(--primary)"></span>己方单位</span>
       <span><span class="dot" style="background:var(--enemy)"></span>敌方单位</span>
       <span><span class="sq" style="background:var(--defend)"></span>中心保护对象</span>
+      <span><span class="sq" style="background:#c98a2e"></span>次级保护目标（不影响胜负）</span>
       <span><span class="line" style="background:var(--primary)"></span>己方目标线</span>
       <span><span class="line" style="background:var(--enemy)"></span>敌方目标线</span>
       <span><span class="line" style="background:var(--warn)"></span>预警圈 W</span>
@@ -402,11 +406,12 @@ function drawFrame(i) {
     if (!row || row[0] === null) return;
     const m = units[slot]; if (!m || !m.exists) return;
     const x = X(row[0]), y = Y(row[1]);
-    if (m.protected) {
-      ctx.fillStyle = '#e0a03a'; ctx.fillRect(x - 10, y - 10, 20, 20);
+    if (m.protected || m.secondary_protected) {
+      const c = m.protected ? '#e0a03a' : '#c98a2e';
+      ctx.fillStyle = c; ctx.fillRect(x - 10, y - 10, 20, 20);
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.strokeRect(x - 10, y - 10, 20, 20);
-      ctx.fillStyle = '#e0a03a'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('保护对象', x, y + 26);
+      ctx.fillStyle = c; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(m.protected ? '保护对象' : '次级目标', x, y + 26);
     } else {
       const col = m.team === 'FRIENDLY' ? '#4c8bf5' : '#e5534b';
       ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2);
@@ -418,7 +423,7 @@ function drawFrame(i) {
     // 血条
     const hpRatio = Math.max(0, Math.min(1, row[2] / (m.max_hp || 120)));
     ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(x - 12, y - 17, 24, 4);
-    ctx.fillStyle = m.protected ? '#e0a03a' : (m.team === 'FRIENDLY' ? '#4c8bf5' : '#e5534b');
+    ctx.fillStyle = m.protected ? '#e0a03a' : (m.secondary_protected ? '#c98a2e' : (m.team === 'FRIENDLY' ? '#4c8bf5' : '#e5534b'));
     ctx.fillRect(x - 12, y - 17, 24 * hpRatio, 4);
     // 方向箭头
     if (row[4] !== null && dirs.length) {

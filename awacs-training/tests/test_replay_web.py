@@ -88,11 +88,16 @@ class TestReplayWeb(unittest.TestCase):
                 cfg, att_path, def_path, "random", 7, attacker_count=20, defender_count=20
             )
         units = [u for u in data["meta"]["units"] if u.get("exists")]
-        friendly = [u for u in units if u["team"] == "FRIENDLY" and not u.get("protected")]
+        friendly = [
+            u for u in units
+            if u["team"] == "FRIENDLY" and not u.get("protected") and not u.get("secondary_protected")
+        ]
         enemy = [u for u in units if u["team"] == "ENEMY"]
         self.assertEqual(len(friendly), 20)
         self.assertEqual(len(enemy), 20)
         self.assertTrue(any(u.get("protected") for u in units))
+        secondary = [u for u in units if u.get("secondary_protected")]
+        self.assertTrue(1 <= len(secondary) <= 5)
 
     def test_twenty_unit_trained_models_load_under_web_rules(self):
         cfg = load_config(replay_web.DEFAULT_RULES_CONFIG)
@@ -103,7 +108,10 @@ class TestReplayWeb(unittest.TestCase):
             cfg, attacker, defender, "random", 7, attacker_count=20, defender_count=20
         )
         units = [u for u in data["meta"]["units"] if u.get("exists")]
-        friendly = [u for u in units if u["team"] == "FRIENDLY" and not u.get("protected")]
+        friendly = [
+            u for u in units
+            if u["team"] == "FRIENDLY" and not u.get("protected") and not u.get("secondary_protected")
+        ]
         enemy = [u for u in units if u["team"] == "ENEMY"]
         self.assertEqual(len(friendly), 20)
         self.assertEqual(len(enemy), 20)

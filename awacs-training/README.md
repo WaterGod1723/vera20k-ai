@@ -161,6 +161,19 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_shaped20_300k.
 
 500 局评估结果（每场景 50 局）：攻击方 v3 对防守方 v3 攻击方胜率 **0.902**；防守方 v4 对攻击方 v3 防守胜率 **0.046**（攻击方 0.954）。对比微调前攻击方 v2 在 20 单位下对防守方 v3 的 200 局胜率 **0.905**，攻方微调没有带来胜率提升；防守方 v4 相比防守方 v3 的约 0.095 胜率反而下降。20 单位下中心保护对象仍为固定 100 HP，被 20 个攻击单位集火后很快被击毁，当前规则下攻方明显优势，防守方微调未能扭转；后续需要先调整规则平衡（如按单位数缩放 `command_area.defend_target_hp`）再训练防守方。
 
+### 预警圈塑形与次级保护目标
+
+20 单位配置（含 `configs/web_rules_20.yaml`）启用以下可配置项，旧配置不配置时默认值为 0、不改变既有行为：
+
+- `reward.enemy_expelled`：存活攻击方从预警圈内移动到圈外，防守方获得奖励（攻击方视角对称扣分）。
+- `reward.defender_outside_defend`：防守方机动单位离开防御圈（朝预警圈方向）时，按“单位·秒”惩罚；攻击方视角对称得分。
+- `reward.attacker_in_warning`：攻击方单位滞留在预警圈内时，按“单位·秒”奖励（防守方视角对称扣分）。
+- `reward.protected_target_lost`：次级被保护固定目标被击毁时防守方的额外惩罚，攻击方获得对称正奖励（负值配置，攻击方取相反数）。
+
+次级保护目标由 `command_area.secondary_target_type: secondary_target`、`secondary_target_count_range: [1, 5]` 与 `secondary_target_radius_range: [8, 22]` 控制，每局在预警圈内随机生成 1~5 个 `STRUCTURE` 目标，不进入双方机动单位槽、不影响胜负判定（只有中心 `protected_target` 被毁才判防守失败或全歼攻击方才判防守胜）。20 机动单位 + 1 中心保护对象 + 最多 5 个次级目标需要 26 个原始槽位，因此 20 单位训练/Web 规则配置的 `max_*_slots` 为 26；Web 对外单位上限仍为 20（`replay_web` 扣掉保护对象占用的槽位）。
+
+CPU 与 torch 向量化环境均实现同一套事件与奖励，新增 `tests/test_warning_rewards.py` 覆盖奖励计算、随机目标生成、胜负独立性与双向后端一致性。注意：现有 20 单位权重尚未按本轮新奖励/次级目标重新训练。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
