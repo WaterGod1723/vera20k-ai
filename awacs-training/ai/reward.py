@@ -24,6 +24,10 @@ class RewardCalculator:
         self.time_penalty_per_second = float(rw.get("time_penalty_per_second", -0.02))
         self.win_bonus = float(rw.get("win_bonus", 20.0))
         self.lose_penalty = float(rw.get("lose_penalty", -20.0))
+        # 伤害塑形：按造成的有效伤害点数奖励，鼓励持续射击而不是只等击杀
+        self.damage_dealt = float(rw.get("damage_dealt", 0.0))
+        # 方向移动命令成本（负数表示惩罚），避免频繁放弃目标改为方向移动
+        self.direction_command = float(rw.get("direction_command", 0.0))
         self.has_protected_target = bool(deep_get(cfg, "command_area.protected_target_type", "") or "")
         self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.use_normalize = bool(rw.get("normalize", True))
@@ -34,7 +38,15 @@ class RewardCalculator:
         reward += self.time_penalty_per_second * elapsed
         for event in events:
             etype = event.get("type")
-            if etype == "unit_died":
+            if etype == "damage":
+                # 己方视角：对敌方造成有效伤害给塑形奖励
+                if event.get("team") == "ENEMY":
+                    reward += self.damage_dealt * float(event.get("damage", 0.0))
+            elif etype == "direction_accepted":
+                # 方向动作与目标分配互斥，设置为方向时计一次命令成本
+                if event.get("direction") is not None:
+                    reward += self.direction_command
+            elif etype == "unit_died":
                 if event.get("team") == "ENEMY":
                     reward += self.enemy_kill
                     if float(event.get("threat", 0.0)) >= self.high_threat_threshold:

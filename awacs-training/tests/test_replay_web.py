@@ -25,6 +25,7 @@ class TestReplayWeb(unittest.TestCase):
         deff = {m["id"] for m in found["defenders"]}
         self.assertIn("warning_attacker_objective_500k", atk)
         self.assertIn("warning_defender_objective_500k", deff)
+        self.assertIn("warning_defender_shaped_1m", deff)
         self.assertTrue(atk.isdisjoint(deff))
 
     def test_record_match_replay_returns_frames_and_result(self):
@@ -63,6 +64,7 @@ class TestReplayWeb(unittest.TestCase):
                 opts = json.loads(resp.read().decode("utf-8"))
             self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
             self.assertIn("mirror_mixed", opts["scenarios"])
+            self.assertEqual(opts["default_defender"], "warning_defender_shaped_1m")
         finally:
             httpd.shutdown()
             httpd.server_close()

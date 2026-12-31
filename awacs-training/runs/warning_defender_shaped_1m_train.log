@@ -1,0 +1,21 @@
+config=configs/defender_shaped_1m.yaml hash=75f74b680c7a4cca policy=transformer steps=1000000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/warning_defender_shaped_1m
+[backend=torch] device=cpu dtype=float32 num_envs=512
+/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch_trainer] loaded init model: runs/warning_defender_objective_500k/model.pt (steps=None)
+[torch_trainer] controlled_team=FRIENDLY opponent=runs/warning_attacker_objective_500k/model.pt deterministic=False directions=True
+[torch iter   1/122] steps=  8192 return=  0.731 win=0.53 eps=80 pi=0.0123 vf=0.1093 ent=5.047 939 samples/s (8.7s)
+[torch iter  10/122] steps= 81920 return=  0.921 win=0.61 eps=80 pi=-0.0027 vf=0.1187 ent=5.339 681 samples/s (120.2s)
+[torch iter  20/122] steps=163840 return=  0.876 win=0.61 eps=64 pi=-0.0154 vf=0.1030 ent=5.432 795 samples/s (206.2s)
+[torch iter  30/122] steps=245760 return=  0.526 win=0.48 eps=62 pi=-0.0138 vf=0.1142 ent=5.242 842 samples/s (292.0s)
+[torch iter  40/122] steps=327680 return=  1.047 win=0.63 eps=62 pi=-0.0112 vf=0.1185 ent=5.175 850 samples/s (385.5s)
+[torch iter  50/122] steps=409600 return=  1.071 win=0.66 eps=73 pi=-0.0153 vf=0.0942 ent=5.308 796 samples/s (514.3s)
+[torch iter  60/122] steps=491520 return=  1.199 win=0.71 eps=86 pi=-0.0209 vf=0.0685 ent=5.337 790 samples/s (622.6s)
+[torch iter  70/122] steps=573440 return=  0.928 win=0.60 eps=87 pi=-0.0151 vf=0.0806 ent=5.303 789 samples/s (727.0s)
+[torch iter  80/122] steps=655360 return=  1.138 win=0.70 eps=69 pi=-0.0173 vf=0.0884 ent=5.459 823 samples/s (796.6s)
+[torch iter  90/122] steps=737280 return=  1.137 win=0.65 eps=78 pi=-0.0207 vf=0.0786 ent=5.113 839 samples/s (878.5s)
+[torch iter 100/122] steps=819200 return=  1.081 win=0.66 eps=79 pi=-0.0196 vf=0.0810 ent=5.180 863 samples/s (949.0s)
+[torch iter 110/122] steps=901120 return=  1.236 win=0.69 eps=84 pi=-0.0177 vf=0.0781 ent=5.020 881 samples/s (1023.2s)
+[torch iter 120/122] steps=983040 return=  1.185 win=0.67 eps=87 pi=-0.0144 vf=0.0987 ent=4.856 889 samples/s (1106.0s)
+[torch iter 122/122] steps=999424 return=  1.234 win=0.69 eps=81 pi=-0.0162 vf=0.0819 ent=4.873 891 samples/s (1122.0s)
+done: {"iterations": 122, "steps_per_iter": 8192, "total_timesteps": 999424, "elapsed_sec": 1121.96, "samples_per_sec": 890.8, "config_hash": "75f74b680c7a4cca"}

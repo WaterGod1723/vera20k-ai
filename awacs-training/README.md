@@ -105,6 +105,24 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_objective_500k
 
 评估列：`att_win` 攻击方击毁保护对象；`def_win` 防守方全歼攻击方或超时；`att_wipe` 攻击方全灭；`timeout` 超时；`breakthr` 对局中出现过敌方进入防御圈；`prot_hp` 保护对象平均剩余血量；`kills/lost` 为防守方/攻击方单位的平均损失。
 
+### 防守方奖励塑形（v2）
+
+v1 新规则防守权重在对抗训练中大量选择方向移动动作（会清空攻击目标），出现频繁放弃射击、贴着保护对象被阻挡的问题。`configs/defender_objective_500k.yaml` 基础配置上增加两项可配置奖励（默认 0，不影响旧行为）：
+
+- `reward.damage_dealt`：己方视野内对敌方造成的每点有效伤害奖励（溢出伤害不计），鼓励持续射击和集火。
+- `reward.direction_command`：每次成功设置方向移动命令的奖励（负值为成本），抑制用方向动作替代目标分配。
+
+```bash
+# 防守方 v2（1M 步）：伤害塑形 + 方向命令成本，对阵新规则攻击策略
+python3 train.py --config configs/defender_shaped_1m.yaml --out runs/warning_defender_shaped_1m
+python3 evaluation/evaluate_attacker.py --config configs/defender_shaped_1m.yaml \
+    --policy-team FRIENDLY --model runs/warning_defender_shaped_1m/model.pt \
+    --opponent runs/warning_attacker_objective_500k/model.pt --episodes 50 \
+    --out runs/warning_defender_shaped_1m/eval.json
+```
+
+评估时如需关闭方向动作对比，可在 `Policy.act_tensors(..., allow_directions=False)` 中屏蔽方向列（已加载旧/新权重均支持）。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
@@ -114,7 +132,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
+默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），默认防守方为 `warning_defender_shaped_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
 ## 目录
 
@@ -155,6 +173,7 @@ awacs-training/
 ├── configs/defender_direction_500k.yaml # 防守方启用 8 方向移动动作，对阵方向动作攻击策略
 ├── configs/attacker_objective_500k.yaml # 新规则（中心保护对象/超时判防守胜/突破不判负）攻击方
 ├── configs/defender_objective_500k.yaml # 新规则防守方
+├── configs/defender_shaped_1m.yaml # 新规则防守方 v2：伤害塑形 + 方向命令成本
 ├── tests/
 ├── train.py
 ├── evaluate.py
@@ -172,7 +191,7 @@ awacs-training/
 - **决策调度**：周期 2s、战略 10s、事件触发（新敌进入、高威胁出现、己方死亡、目标丢失等）带 0.5s 合并冷却；所有参数在配置里。模拟步长 0.1s，互不混淆。
 - **敌方行为**：第一版脚本敌人（每 2s 重新选择最近的可攻击己方单位；无目标时自动向防守中心推进），对应 `docs/对抗训练架构.md` 的第 1 阶段；后续对手池/自博弈可在 env 上替换对手策略。
 - **网络**：实体集合 Transformer（己方/敌方/全局 token 自注意力，2 层、d=96、4 头），每个己方槽位 query 与敌方槽位 key 做内积得到目标 logits（含 no-op 列），掩码后按槽位独立采样；启用方向动作时额外用 `direction_head` 从 query 生成方向 logits（旧权重缺少该头时加载会用初始化值补齐）。价值头对带 mask 的 token 均值池化。同目录保留 MLP 基线（`--policy mlp`）用于对照（MLP 启用方向动作后与旧权重不兼容）。
-- **奖励**：击杀、高威胁击杀、己方/防守损失、突破、无效命令、无谓切换、时间惩罚、胜负终局奖励，全部在 `reward` 配置段，默认除以 30 归一化。
+- **奖励**：击杀、高威胁击杀、有效伤害塑形（`damage_dealt`）、方向命令成本（`direction_command`）、己方/防守损失、突破（新规则仅统计不扣分）、无效命令、无谓切换、时间惩罚、胜负终局奖励，全部在 `reward` 配置段，默认除以 30 归一化。
 - **场景**：9 个固定预设（坦克对坦克、防空混编对空、己方/敌方数量优势、多方向、火炮优先、损失后残余、镜像坦克、镜像混编）+ `random` 随机编制；种子固定即可复现。
 
 ## 向量化后端（PyTorch 张量模拟器）
@@ -182,7 +201,7 @@ awacs-training/
 python3 train.py --config configs/torch_fast.yaml --backend torch --out runs/torch_150k
 python3 evaluation/perf_vectorized.py --devices cpu mps --envs 64 128 256 512 1024
 python3 evaluation/perf_baseline.py
-python3 -m unittest discover -s tests -v   # 22 个测试，含向量化/CPU 正确性对照
+python3 -m unittest discover -s tests -v   # 52 个测试，含向量化/CPU 正确性对照
 ```
 
 - `training.sim_backend`：`cpu`（默认，`environment/env.py`）或 `torch`（`environment/torch_vec_env.py`，批量为 `(B,N)` 张量，padding/mask、自动 reset）。

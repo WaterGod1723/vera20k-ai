@@ -750,8 +750,8 @@ class TorchBattlefieldEnv:
         ok = ok & self._zone_ok(ok, torch.gather(self.x, 1, ts), torch.gather(self.y, 1, ts))
         return ok
 
-    def _apply_actions(self, actions, own_map, own_mask, opp_map, action_mask, r_switch_pen, r_inv, r_inv_switch):
-        """解码一方动作并写入分配字段，返回该方命令类奖励（切换/非法命令惩罚）。"""
+    def _apply_actions(self, actions, own_map, own_mask, opp_map, action_mask, r_switch_pen, r_inv, r_inv_switch, r_direction=0.0):
+        """解码一方动作并写入分配字段，返回该方命令类奖励（切换/非法/方向命令惩罚）。"""
         dev = self.device
         B = self.B
         actions = actions.to(dev).long()
@@ -794,6 +794,8 @@ class TorchBattlefieldEnv:
         penalty = r_switch_pen * switched.float().sum(dim=1)
         penalty = penalty + r_inv * rejected.float().sum(dim=1)
         penalty = penalty + (r_inv_switch - r_inv) * invalid_sw.float().sum(dim=1)
+        if r_direction != 0.0:
+            penalty = penalty + r_direction * (accept & is_dir).float().sum(dim=1)
         return penalty
 
     def step(self, actions: torch.Tensor, opponent_actions: Optional[torch.Tensor] = None):
@@ -820,6 +822,8 @@ class TorchBattlefieldEnv:
         r_defend_fail = float(rw.get("defend_fail", -30.0))
         r_win = float(rw.get("win_bonus", 20.0))
         r_lose = float(rw.get("lose_penalty", -20.0))
+        r_damage = float(rw.get("damage_dealt", 0.0))
+        r_direction = float(rw.get("direction_command", 0.0))
         use_norm = bool(rw.get("normalize", True))
         norm_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
 
@@ -831,7 +835,7 @@ class TorchBattlefieldEnv:
                 raise ValueError("策略对手模式必须传入 opponent_actions")
             reward = self._apply_actions(
                 actions, self_persp["own_map"], self_persp["own_mask"], self_persp["opp_map"], obs["action_mask"],
-                r_switch_pen, r_inv, r_inv_switch,
+                r_switch_pen, r_inv, r_inv_switch, r_direction,
             )
             self._apply_actions(
                 opponent_actions, opp_persp["own_map"], opp_persp["own_mask"], opp_persp["opp_map"],
@@ -841,7 +845,7 @@ class TorchBattlefieldEnv:
             pf = self._persp[False]
             reward = self._apply_actions(
                 actions, pf["own_map"], pf["own_mask"], pf["opp_map"], obs["action_mask"],
-                r_switch_pen, r_inv, r_inv_switch,
+                r_switch_pen, r_inv, r_inv_switch, r_direction,
             )
 
         # ---------- 2) 推进 ticks 直到下一个周期决策或全部终止 ----------
@@ -854,7 +858,7 @@ class TorchBattlefieldEnv:
         for _tick in range(self.ticks_per_step):
             trace_active = self.trace_enabled and bool(active[0])
             prev_alive0 = self.alive[0].clone() if trace_active else None
-            tick_reward, tick_break, tick_done, tick_reason = self._tick(active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time)
+            tick_reward, tick_break, tick_done, tick_reason = self._tick(active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage)
             reward = reward + tick_reward
             breakthrough_happened |= tick_break
             done_now |= tick_done
@@ -936,7 +940,7 @@ class TorchBattlefieldEnv:
         return obs, reward, done_now, info
 
     # ------------------------------------------------------------------ 单 tick
-    def _tick(self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time):
+    def _tick(self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage=0.0):
         dev = self.device
         B, F, E, N = self.B, self.F, self.E, self.N
         act = active
@@ -1144,6 +1148,13 @@ class TorchBattlefieldEnv:
             tick_reward = r_enemy_kill * died_enemy.float().sum(dim=1)
             tick_reward = tick_reward + r_ht_bonus * high_kill.float().sum(dim=1)
             tick_reward = tick_reward + r_friendly_loss * died_friendly.float().sum(dim=1)
+        if r_damage != 0.0:
+            # 行动方造成的有效伤害（dealt 已按目标剩余血量截断，溢出伤害不计）
+            if self.controlled_enemy:
+                own_dealt = dealt[:, self.enemy_slot, :].sum(dim=(1, 2))
+            else:
+                own_dealt = dealt[:, self.friendly_slot, :].sum(dim=(1, 2))
+            tick_reward = tick_reward + r_damage * own_dealt
         tick_reward = tick_reward + r_time * self.dt * act.float()
 
         # 6) 区域归属与事件

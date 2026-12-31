@@ -258,7 +258,21 @@ class Battlefield:
 
         # 4) 开火与伤害（非移动射击单位本 tick 移动过则不开火，须停稳后射击）
         shots = collect_shots(units, moved_ids=moved)
+        hp_before = {uid: unit.hp for uid, unit in units.items() if unit.alive}
         deaths = apply_shots(units, shots, self.t)
+        # 有效伤害事件：用于奖励塑形（溢出伤害不计，死单位仍保留死亡事件）
+        for uid in sorted(hp_before):
+            unit = units[uid]
+            dealt = hp_before[uid] - unit.hp
+            if dealt > 1e-9:
+                events.append(
+                    {
+                        "type": "damage",
+                        "target_id": uid,
+                        "team": unit.team.value,
+                        "damage": dealt,
+                    }
+                )
         for item in deaths:
             target: Unit = item["target"]
             events.append(
