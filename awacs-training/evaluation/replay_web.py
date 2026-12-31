@@ -75,9 +75,25 @@ def discover_models(ROOT_DIR: str, runs_dir: str) -> Dict[str, List[Dict[str, st
     return {"attackers": attackers, "defenders": defenders}
 
 
-def record_match_replay(cfg: Dict, attacker_path: str, defender_path: str, scenario: str, seed: int) -> Dict:
-    """按给定规则配置运行一局攻击策略 vs 防守策略的确定性对局，返回逐 tick 帧与结果。"""
+def record_match_replay(
+    cfg: Dict,
+    attacker_path: str,
+    defender_path: str,
+    scenario: str,
+    seed: int,
+    attacker_count: Optional[int] = None,
+    defender_count: Optional[int] = None,
+) -> Dict:
+    """按给定规则配置运行一局攻击策略 vs 防守策略的确定性对局，返回逐 tick 帧与结果。
+
+    attacker_count/defender_count 为空时使用场景默认编制；填写时覆盖双方机动单位数量。
+    """
     cfg = copy.deepcopy(cfg)
+    scenario_cfg = cfg.setdefault("scenario", {})
+    if defender_count is not None:
+        scenario_cfg["friendly_count"] = int(defender_count)
+    if attacker_count is not None:
+        scenario_cfg["enemy_count"] = int(attacker_count)
     cfg["training"]["device"] = "cpu"
     cfg["training"]["torch"]["device"] = "cpu"
     cfg["training"]["controlled_team"] = "ENEMY"
@@ -194,10 +210,22 @@ class App:
             "default_defender": self._default(self.models["defenders"], "warning_defender_shaped_v3_1m"),
             "default_scenario": default_scenario,
             "default_seed": 1000,
+            "max_units": {
+                "attacker": int(deep_get(self.cfg, "action.max_enemy_slots", 12)),
+                "defender": int(deep_get(self.cfg, "action.max_friendly_slots", 12)),
+            },
             "rules": "中心保护对象被毁攻击方胜 / 全歼攻击方或超时防守方胜",
         }
 
-    def simulate(self, attacker: str, defender: str, scenario: str, seed: int) -> Dict:
+    def simulate(
+        self,
+        attacker: str,
+        defender: str,
+        scenario: str,
+        seed: int,
+        attacker_count: Optional[int] = None,
+        defender_count: Optional[int] = None,
+    ) -> Dict:
         if attacker not in self.attackers:
             raise ValueError("未知攻击方模型: %s" % attacker)
         if defender not in self.defenders:
@@ -206,12 +234,32 @@ class App:
             raise ValueError("未知场景: %s" % scenario)
         if not (0 <= seed < 2**31):
             raise ValueError("seed 超出范围")
+        limits = {
+            "攻击方数量": (attacker_count, int(deep_get(self.cfg, "action.max_enemy_slots", 12))),
+            "防守方数量": (defender_count, int(deep_get(self.cfg, "action.max_friendly_slots", 12))),
+        }
+        validated = {}
+        for label, (value, limit) in limits.items():
+            if value is None or value == "":
+                validated[label] = None
+                continue
+            if isinstance(value, bool):
+                raise ValueError("%s必须是整数" % label)
+            try:
+                count = int(value)
+            except (TypeError, ValueError):
+                raise ValueError("%s必须是整数" % label)
+            if count < 1 or count > limit:
+                raise ValueError("%s必须在 1~%d 之间" % (label, limit))
+            validated[label] = count
         payload = record_match_replay(
             self.cfg,
             os.path.join(self.root, self.attackers[attacker]["model"]),
             os.path.join(self.root, self.defenders[defender]["model"]),
             scenario,
             seed,
+            attacker_count=validated["攻击方数量"],
+            defender_count=validated["防守方数量"],
         )
         payload["meta"]["attacker"] = attacker
         payload["meta"]["defender"] = defender
@@ -267,11 +315,13 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
 <div class="wrap">
   <div class="card">
     <h1>AWACS 模拟对局</h1>
-    <div class="sub">选择双方策略模型、场景与种子，直接模拟一局并播放；规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
+    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~12 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
     <div class="controls">
       <label class="field">攻击方策略<select id="attacker"></select></label>
       <label class="field">防守方策略<select id="defender"></select></label>
       <label class="field">场景<select id="scenario"></select></label>
+      <label class="field">防守方数量<input id="defenderCount" type="number" placeholder="默认" min="1" max="12" step="1"></label>
+      <label class="field">攻击方数量<input id="attackerCount" type="number" placeholder="默认" min="1" max="12" step="1"></label>
       <label class="field">种子<input id="seed" type="number" value="1000" min="0" step="1"></label>
       <button id="runBtn">开始模拟</button>
       <span class="status" id="status"></span>
@@ -440,6 +490,10 @@ async function loadOptions() {
   fill(el('attacker'), data.attackers, data.default_attacker);
   fill(el('defender'), data.defenders, data.default_defender);
   fill(el('scenario'), data.scenarios.map(s => ({id: s, label: s})), data.default_scenario);
+  if (data.max_units) {
+    el('attackerCount').max = data.max_units.attacker;
+    el('defenderCount').max = data.max_units.defender;
+  }
   el('seed').value = data.default_seed || 1000;
 }
 
@@ -448,6 +502,10 @@ async function simulate() {
     attacker: el('attacker').value, defender: el('defender').value,
     scenario: el('scenario').value, seed: el('seed').value,
   });
+  const dc = el('defenderCount').value.trim();
+  const ac = el('attackerCount').value.trim();
+  if (dc !== '') params.set('defender_count', dc);
+  if (ac !== '') params.set('attacker_count', ac);
   el('runBtn').disabled = true;
   el('status').textContent = '模拟中…';
   stopPlay();
@@ -514,7 +572,27 @@ class Handler(BaseHTTPRequestHandler):
                     seed = int((qs.get("seed") or ["1000"])[0])
                 except ValueError:
                     raise ValueError("seed 必须是整数")
-                self._json(200, app.simulate(attacker, defender, scenario, seed))
+                counts = {}
+                for key, label in (("attacker_count", "攻击方数量"), ("defender_count", "防守方数量")):
+                    raw = (qs.get(key) or [""])[0].strip()
+                    if raw == "":
+                        counts[key] = None
+                        continue
+                    try:
+                        counts[key] = int(raw)
+                    except ValueError:
+                        raise ValueError("%s必须是整数" % label)
+                self._json(
+                    200,
+                    app.simulate(
+                        attacker,
+                        defender,
+                        scenario,
+                        seed,
+                        attacker_count=counts["attacker_count"],
+                        defender_count=counts["defender_count"],
+                    ),
+                )
                 return
             if parsed.path == "/favicon.ico":
                 self._send(204, b"", "image/x-icon")

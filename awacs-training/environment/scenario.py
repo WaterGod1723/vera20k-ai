@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -82,9 +82,36 @@ PRESETS: Dict[str, Dict] = {
 }
 
 
-def _random_force(cfg: Dict, rng: np.random.Generator, team: Team) -> List[str]:
-    lo, hi = deep_get(cfg, "scenario.friendly_range", [2, 8]) if team is Team.FRIENDLY else deep_get(cfg, "scenario.enemy_range", [2, 8])
-    count = int(rng.integers(int(lo), int(hi) + 1))
+def _scenario_count(cfg: Dict, key: str) -> Optional[int]:
+    raw = deep_get(cfg, key, None)
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("scenario.%s 必须是正整数" % key.split(".")[-1])
+    try:
+        count = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("scenario.%s 必须是正整数" % key.split(".")[-1])
+    if count <= 0:
+        raise ValueError("scenario.%s 必须大于 0" % key.split(".")[-1])
+    return count
+
+
+def _resize_force(base: List[str], count: Optional[int], pool: List[str], rng: np.random.Generator) -> List[str]:
+    """按指定数量调整预设编制：不足则轮转重复原编制，过多则截断；空编制从兵种池随机补足。"""
+    if count is None:
+        return list(base)
+    if not base:
+        return [str(rng.choice(pool)) for _ in range(count)]
+    if count <= len(base):
+        return list(base[:count])
+    return [base[i % len(base)] for i in range(count)]
+
+
+def _random_force(cfg: Dict, rng: np.random.Generator, team: Team, count: Optional[int] = None) -> List[str]:
+    if count is None:
+        lo, hi = deep_get(cfg, "scenario.friendly_range", [2, 8]) if team is Team.FRIENDLY else deep_get(cfg, "scenario.enemy_range", [2, 8])
+        count = int(rng.integers(int(lo), int(hi) + 1))
     pool = _friendly_available(cfg) if team is Team.FRIENDLY else _enemy_available(cfg)
     return [str(rng.choice(pool)) for _ in range(count)]
 
@@ -107,16 +134,35 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
     names = list(deep_get(cfg, "scenario.names", list(PRESETS.keys())))
     if name is None:
         name = str(rng.choice(names))
+    friendly_override = _scenario_count(cfg, "scenario.friendly_count")
+    enemy_override = _scenario_count(cfg, "scenario.enemy_count")
     if name == "random":
         preset = {
             "mission_type": 6,
-            "friendly": _random_force(cfg, rng, Team.FRIENDLY),
-            "enemy": _random_force(cfg, rng, Team.ENEMY),
+            "friendly": _random_force(cfg, rng, Team.FRIENDLY, friendly_override),
+            "enemy": _random_force(cfg, rng, Team.ENEMY, enemy_override),
         }
     elif name in PRESETS:
-        preset = PRESETS[name]
+        preset = dict(PRESETS[name])
+        preset["friendly"] = _resize_force(
+            list(preset["friendly"]), friendly_override, _friendly_available(cfg), rng
+        )
+        preset["enemy"] = _resize_force(
+            list(preset["enemy"]), enemy_override, _enemy_available(cfg), rng
+        )
     else:
         raise ValueError("未知场景: %s" % name)
+
+    max_friendly = int(deep_get(cfg, "action.max_friendly_slots", 12))
+    max_enemy = int(deep_get(cfg, "action.max_enemy_slots", 12))
+    if len(preset["friendly"]) > max_friendly:
+        raise ValueError(
+            "己方单位数 %d 超过 max_friendly_slots=%d" % (len(preset["friendly"]), max_friendly)
+        )
+    if len(preset["enemy"]) > max_enemy:
+        raise ValueError(
+            "敌方单位数 %d 超过 max_enemy_slots=%d" % (len(preset["enemy"]), max_enemy)
+        )
 
     center_x = float(deep_get(cfg, "command_area.center_x", 0.0))
     center_y = float(deep_get(cfg, "command_area.center_y", 0.0))

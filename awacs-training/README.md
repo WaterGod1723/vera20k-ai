@@ -150,6 +150,8 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 
 默认规则配置为 `configs/attacker_objective_500k.yaml`（中心保护对象 / 超时判防守胜 / 突破不判负），默认对局为 `warning_attacker_shaped_1m` vs `warning_defender_shaped_v3_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速。
 
+页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~12` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
+
 ## 目录
 
 ```text

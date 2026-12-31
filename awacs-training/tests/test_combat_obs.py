@@ -105,6 +105,30 @@ class TestObservationAndScenario(unittest.TestCase):
                 self.assertLessEqual(len(friendly), cfg["action"]["max_friendly_slots"], name)
                 self.assertLessEqual(len(enemy), cfg["action"]["max_enemy_slots"], name)
 
+    def test_scenario_count_overrides(self):
+        cfg = load_config(CFG_PATH)
+        cfg["scenario"]["friendly_count"] = 7
+        cfg["scenario"]["enemy_count"] = 2
+        sc = generate_scenario(cfg, seed=7, name="tank_vs_tank")
+        friendly = [u for u in sc["units"] if u["team"] is Team.FRIENDLY and u["type"] != "protected_target"]
+        enemy = [u for u in sc["units"] if u["team"] is Team.ENEMY]
+        self.assertEqual(len(friendly), 7)
+        self.assertEqual(len(enemy), 2)
+        self.assertEqual({u["type"] for u in friendly}, {"tank"})
+        self.assertEqual({u["type"] for u in enemy}, {"tank"})
+        # random 场景同样精确控制数量，兵种从允许池随机
+        cfg["scenario"]["friendly_count"] = 1
+        cfg["scenario"]["enemy_count"] = 5
+        sc = generate_scenario(cfg, seed=7, name="random")
+        friendly = [u for u in sc["units"] if u["team"] is Team.FRIENDLY and u["type"] != "protected_target"]
+        enemy = [u for u in sc["units"] if u["team"] is Team.ENEMY]
+        self.assertEqual(len(friendly), 1)
+        self.assertEqual(len(enemy), 5)
+        # 超过槽位上限直接报错
+        cfg["scenario"]["friendly_count"] = cfg["action"]["max_friendly_slots"] + 1
+        with self.assertRaises(ValueError):
+            generate_scenario(cfg, seed=7, name="tank_vs_tank")
+
     def test_observation_masks_and_shapes(self):
         cfg = load_config(CFG_PATH)
         field = Battlefield(cfg)
