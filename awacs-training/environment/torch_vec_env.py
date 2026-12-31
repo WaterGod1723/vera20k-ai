@@ -109,6 +109,9 @@ class TorchBattlefieldEnv:
             )
         self.has_secondary = bool(self.secondary_target_type)
         self.breakthrough_ends = bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False))
+        self.attacker_wins_on_defender_wipe = bool(
+            deep_get(cfg, "command_area.attacker_wins_on_defender_wipe", False)
+        )
         self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         self.min_x = float(deep_get(cfg, "battlefield.min_x", -30.0))
         self.max_x = float(deep_get(cfg, "battlefield.max_x", 30.0))
@@ -1237,6 +1240,9 @@ class TorchBattlefieldEnv:
         else:
             alive_friendly_any = (alive2 & (~enemy_w)).any(dim=1)
             is_lose = act & (~alive_friendly_any) & (~is_win)
+        if self.attacker_wins_on_defender_wipe:
+            alive_mobile_friendly_any = (alive2 & (~enemy_w) & self.is_mobile).any(dim=1)
+            is_lose = is_lose | (act & (~is_win) & (~alive_mobile_friendly_any))
         if self.breakthrough_ends:
             is_break = act & (~is_win) & (~is_lose) & breakthrough
         else:

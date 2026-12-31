@@ -163,17 +163,19 @@ class BattlefieldEnv(gym.Env):
         alive_enemies = [u for u in field.units.values() if u.alive and u.team is Team.ENEMY]
         if not alive_enemies:
             return "win"
+        alive_mobile_friendlies = [
+            u
+            for u in field.units.values()
+            if u.alive and u.team is Team.FRIENDLY and u.category.value == "MOBILE"
+        ]
         protected = field.protected_target
         if protected is not None:
             if not protected.alive:
                 return "lose"
+            if field.attacker_wins_on_defender_wipe and not alive_mobile_friendlies:
+                return "lose"
         else:
-            alive_friendlies = [
-                u
-                for u in field.units.values()
-                if u.alive and u.team is Team.FRIENDLY and u.category.value == "MOBILE"
-            ]
-            if not alive_friendlies:
+            if not alive_mobile_friendlies:
                 return "lose"
         if field.breakthrough_ends_episode:
             for unit in alive_enemies:

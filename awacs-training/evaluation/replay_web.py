@@ -120,6 +120,7 @@ def record_match_replay(
                 "attacker_lost": int(info["enemy_killed"][0]),
                 "defender_lost": int(info["friendly_lost"][0]),
                 "protected_hp": float(info["protected_hp"][0]),
+                "defender_alive": int(info["friendly_alive"][0]),
                 "attacker_won": bool(info["won"][0]),
             }
             break
@@ -140,14 +141,25 @@ def record_match_replay(
             "attacker_lost": 0,
             "defender_lost": 0,
             "protected_hp": prot_hp,
+            "defender_alive": 0,
             "attacker_won": False,
         }
 
     reason_name = TERM_NAMES.get(result_info["reason"], "unknown")
+    reason_text = REASON_TEXT.get(reason_name, reason_name)
+    if (
+        result_info["reason"] == TERM_LOSE
+        and result_info.get("defender_alive", -1) == 0
+        and float(result_info.get("protected_hp", 0.0)) > 0.0
+    ):
+        reason_text = "攻击方全歼防守方"
     rules = {
         "protected_target_type": str(deep_get(cfg, "command_area.protected_target_type", "") or ""),
         "defend_target_hp": float(deep_get(cfg, "command_area.defend_target_hp", 100.0)),
         "breakthrough_ends_episode": bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False)),
+        "attacker_wins_on_defender_wipe": bool(
+            deep_get(cfg, "command_area.attacker_wins_on_defender_wipe", False)
+        ),
         "timeout_defender_win": bool(deep_get(cfg, "command_area.timeout_defender_win", True)),
     }
     radii = {
@@ -170,8 +182,9 @@ def record_match_replay(
             "move_directions_deg": list(deep_get(cfg, "action.move_directions_deg", []) or []),
             "result": {
                 "terminal_reason": reason_name,
-                "reason_text": REASON_TEXT.get(reason_name, reason_name),
+                "reason_text": reason_text,
                 "attacker_won": bool(result_info["attacker_won"]),
+                "defender_alive": int(result_info.get("defender_alive", 0)),
                 "defender_won": not bool(result_info["attacker_won"]),
                 "time": round(float(result_info["time"]), 2),
                 "attacker_lost": int(result_info["attacker_lost"]),
@@ -215,7 +228,7 @@ class App:
             "attackers": self.models["attackers"],
             "defenders": self.models["defenders"],
             "scenarios": self.scenarios,
-            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped20_v4_500k"),
+            "default_attacker": self._default(self.models["attackers"], "warning_attacker_shaped20_v5_500k"),
             "default_defender": self._default(self.models["defenders"], "warning_defender_shaped20_300k"),
             "default_scenario": default_scenario,
             "default_seed": 1000,
@@ -223,7 +236,11 @@ class App:
                 "attacker": self._max_mobile_units("enemy"),
                 "defender": self._max_mobile_units("friendly"),
             },
-            "rules": "中心保护对象被毁攻击方胜 / 全歼攻击方或超时防守方胜",
+            "rules": (
+                "中心保护对象被毁或全歼防守方机动单位攻击方胜 / 全歼攻击方或超时防守方胜"
+                if bool(deep_get(self.cfg, "command_area.attacker_wins_on_defender_wipe", False))
+                else "中心保护对象被毁攻击方胜 / 全歼攻击方或超时防守方胜"
+            ),
         }
 
     def simulate(
@@ -324,7 +341,7 @@ input[type=range] { flex: 1; min-width: 160px; accent-color: var(--primary); }
 <div class="wrap">
   <div class="card">
     <h1>AWACS 模拟对局</h1>
-    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~20 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）；预警圈内还会随机生成 1~5 个次级保护目标，不影响胜负。规则：击毁中心保护对象攻击方胜，全歼攻击方或超时防守方胜。</div>
+    <div class="sub">选择双方策略模型、场景、双方数量与种子，直接模拟一局并播放；数量留空沿用场景默认，填写 1~20 会覆盖双方机动单位数量（固定场景按原编制顺序截断/轮转，random 随机重抽兵种）；预警圈内还会随机生成 1~5 个次级保护目标，不影响胜负。规则：击毁中心保护对象或全歼防守方机动单位攻击方胜，全歼攻击方或超时防守方胜。</div>
     <div class="controls">
       <label class="field">攻击方策略<select id="attacker"></select></label>
       <label class="field">防守方策略<select id="defender"></select></label>

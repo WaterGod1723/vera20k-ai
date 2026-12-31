@@ -62,6 +62,7 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
     results = [None] * B
     ever_breakthrough = np.zeros(B, dtype=bool)
     last_prot_hp = np.ones(B, dtype=np.float64)
+    last_friendly_alive = np.zeros(B, dtype=np.int64)
     for _ in range(max_steps):
         if not pending:
             break
@@ -76,6 +77,8 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
             ever_breakthrough |= info["breakthrough"].cpu().numpy().astype(bool)
         if "protected_hp" in info:
             last_prot_hp = info["protected_hp"].cpu().numpy().astype(np.float64)
+        if "friendly_alive" in info:
+            last_friendly_alive = info["friendly_alive"].cpu().numpy().astype(np.int64)
         done_envs = info["done_envs"].tolist()
         for i in done_envs:
             if i not in pending:
@@ -88,6 +91,7 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
                 "attacker_lost": int(info["enemy_killed"][i]),
                 "breakthrough": bool(ever_breakthrough[i]),
                 "protected_hp": float(info["protected_hp"][i]),
+                "defender_alive": int(info["friendly_alive"][i]),
             }
     for i in pending:
         results[i] = {
@@ -97,6 +101,7 @@ def evaluate_scenario(cfg, scenario, episodes, seed_base, policy, opponent, scri
             "attacker_lost": 0,
             "breakthrough": bool(ever_breakthrough[i]),
             "protected_hp": float(last_prot_hp[i]),
+            "defender_alive": int(last_friendly_alive[i]),
         }
     return results
 
@@ -114,6 +119,14 @@ def summarize(records):
         # 防守方胜利 = 全歼攻击方，或超时（新规则超时算防守方胜利）
         "defender_win_rate": sum(1 for r in records if r["reason"] in (TERM_WIN, TERM_TIMEOUT)) / n,
         "attacker_wipe_rate": sum(1 for r in records if r["reason"] == TERM_WIN) / n,
+        # 攻击方胜利中，通过全歼防守方机动单位达成（中心保护对象仍存活）的比例
+        "defender_wipe_win_rate": sum(
+            1
+            for r in records
+            if r["reason"] == TERM_LOSE
+            and r.get("defender_alive", 1) == 0
+            and r.get("protected_hp", 0.0) > 0.0
+        ) / n,
         "timeout_rate": sum(1 for r in records if r["reason"] == TERM_TIMEOUT) / n,
         "avg_protected_hp": sum(r.get("protected_hp", 0.0) for r in records) / n,
         "avg_time": sum(r["time"] for r in records) / n,
@@ -161,6 +174,7 @@ def format_report(report):
         )
     )
     lines.append("OVERALL avg_time=%.1fs" % o["avg_time"])
+    lines.append("OVERALL defender_wipe_win_rate=%.3f" % o.get("defender_wipe_win_rate", 0.0))
     return "\n".join(lines)
 
 

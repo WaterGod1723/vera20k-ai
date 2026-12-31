@@ -36,6 +36,9 @@ class Battlefield:
         self.protected_target_type = str(deep_get(cfg, "command_area.protected_target_type", "") or "")
         self.defend_target_hp = float(deep_get(cfg, "command_area.defend_target_hp", 100.0))
         self.breakthrough_ends_episode = bool(deep_get(cfg, "command_area.breakthrough_ends_episode", False))
+        self.attacker_wins_on_defender_wipe = bool(
+            deep_get(cfg, "command_area.attacker_wins_on_defender_wipe", False)
+        )
         self.timeout_defender_win = bool(deep_get(cfg, "command_area.timeout_defender_win", True))
         if self.protected_target_type:
             if self.protected_target_type not in self.specs:

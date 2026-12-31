@@ -39,6 +39,8 @@ command_area:
   secondary_target_radius_range: [8.0, 22.0]
   # 敌方进入防御圈是否直接判负（突破）；新规则下不算胜利
   breakthrough_ends_episode: false
+  # 全歼防守方机动单位（中心保护对象仍存活）也判攻击方胜利
+  attacker_wins_on_defender_wipe: true
   # 超时是否判定为防守方胜利
   timeout_defender_win: true
   # 目标可选范围：inside=仅指挥区域内；buffer=区域+target_buffer 缓冲；all=全图
@@ -93,6 +95,9 @@ reward:
 
 scenario:
   names: [tank_vs_tank, mixed_aa_vs_air, friendly_advantage, enemy_advantage, multi_direction, artillery_priority, after_losses, mirror_tank, mirror_mixed, random]
+  # 默认攻方 20 个机动单位、守方 16 个机动单位；数量输入框留空时采用该默认值
+  friendly_count: 16
+  enemy_count: 20
   friendly_range: [2, 20]
   enemy_range: [2, 20]
   hp_scale_range: [0.8, 1.2]

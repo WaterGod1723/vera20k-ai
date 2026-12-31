@@ -15,7 +15,7 @@ from ai.reward import RewardCalculator  # noqa: E402
 from environment.config import load_config  # noqa: E402
 from environment.env import BattlefieldEnv  # noqa: E402
 from environment.scenario import generate_scenario  # noqa: E402
-from environment.torch_vec_env import TorchBattlefieldEnv  # noqa: E402
+from environment.torch_vec_env import TERM_LOSE, TorchBattlefieldEnv  # noqa: E402
 from environment.units import Team  # noqa: E402
 
 CFG_PATH = os.path.join(ROOT, "configs", "web_rules_20.yaml")
@@ -68,6 +68,9 @@ class TestWarningRewards(unittest.TestCase):
 
     def test_cpu_torch_zone_reward_parity(self):
         cfg = load_config(CFG_PATH)
+        # 固定 3 对 3 以沿用该等价性用例的原始编制（Web 默认编制已改为 20 对 16）
+        cfg["scenario"]["friendly_count"] = 3
+        cfg["scenario"]["enemy_count"] = 3
         cfg["decision"]["trigger_events"] = []
         cfg["training"]["controlled_team"] = "FRIENDLY"
         cfg["training"]["opponent_policy"] = False
@@ -118,6 +121,47 @@ class TestWarningRewards(unittest.TestCase):
                 )
                 self.assertFalse(bool(env.alive[0, sec]))
                 self.assertAlmostEqual(float(reward[0]), expected, places=6)
+
+    def test_default_counts_attacker_outnumbers_defender(self):
+        cfg = load_config(CFG_PATH)
+        scenario = generate_scenario(cfg, seed=7, name="mirror_mixed")
+        friendly = [u for u in scenario["units"] if u["team"] is Team.FRIENDLY and u["type"] not in ("protected_target", "secondary_target")]
+        enemy = [u for u in scenario["units"] if u["team"] is Team.ENEMY]
+        self.assertEqual(len(friendly), 16)
+        self.assertEqual(len(enemy), 20)
+
+    def test_attacker_wins_when_all_mobile_defenders_dead(self):
+        cfg = load_config(CFG_PATH)
+        cfg["decision"]["trigger_events"] = []
+        # 旧配置未启用该规则：杀光机动防守方仍不判负
+        old = copy.deepcopy(cfg)
+        old["command_area"]["attacker_wins_on_defender_wipe"] = False
+        env_old = BattlefieldEnv(old, scenario_name="tank_vs_tank")
+        env_old.reset(seed=7)
+        for unit in env_old.field.units.values():
+            if unit.alive and unit.team is Team.FRIENDLY and unit.category.value == "MOBILE":
+                unit.hp = 0.0
+        self.assertEqual(env_old._check_terminal(), "")
+
+        # 新规则：机动防守方全灭即攻击方胜，即使中心保护对象仍在
+        env = BattlefieldEnv(cfg, scenario_name="tank_vs_tank")
+        env.reset(seed=7)
+        for unit in env.field.units.values():
+            if unit.alive and unit.team is Team.FRIENDLY and unit.category.value == "MOBILE":
+                unit.hp = 0.0
+        self.assertTrue(env.field.protected_target.alive)
+        self.assertEqual(env._check_terminal(), "lose")
+
+        cfg["training"]["controlled_team"] = "FRIENDLY"
+        cfg["training"]["opponent_policy"] = False
+        vec = TorchBattlefieldEnv(cfg, 1, device="cpu", scenario_name="tank_vs_tank", dtype="float64")
+        vec.reset(seeds=[7])
+        mask = (~vec.enemy_slot) & vec.is_mobile[0]
+        vec.hp[0, mask] = 0.0
+        _, _, done, reason = vec._tick(torch.ones(1, dtype=torch.bool), 0, 0, 0, 0, 0)
+        self.assertTrue(bool(done[0]))
+        self.assertEqual(int(reason[0]), TERM_LOSE)
+        self.assertTrue(bool(vec.alive[0, vec.is_protected[0]].any()))
 
 
 if __name__ == "__main__":
