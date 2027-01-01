@@ -22,16 +22,28 @@ class RewardCalculator:
         self.invalid_switch = float(rw.get("invalid_switch", -1.0))
         self.switch_penalty = float(rw.get("switch_penalty", -0.5))
         self.time_penalty_per_second = float(rw.get("time_penalty_per_second", -0.02))
+        # 价值型奖励：击毁敌方单位价值奖励、己方单位损失代价、防守方防守时间奖励
+        self.enemy_value = float(rw.get("enemy_value", 0.0))
+        self.own_loss_cost = float(rw.get("own_loss_cost", 0.0))
+        self.defender_time_bonus = float(rw.get("defender_time_bonus", 0.0))
+        self.unit_values = {}
+        for uname, item in (deep_get(cfg, "unit_types", {}) or {}).items():
+            if isinstance(item, dict):
+                self.unit_values[uname] = float(item.get("value", item.get("threat", 0.0)))
         self.win_bonus = float(rw.get("win_bonus", 20.0))
         self.lose_penalty = float(rw.get("lose_penalty", -20.0))
         # 伤害塑形：按造成的有效伤害点数奖励，鼓励持续射击而不是只等击杀
         self.damage_dealt = float(rw.get("damage_dealt", 0.0))
+        self.damage_value_weight = float(rw.get("damage_value_weight", 0.0))
+        self.overkill_penalty = float(rw.get("overkill_penalty", 0.0))
         # 方向移动命令成本（负数表示惩罚），避免频繁放弃目标改为方向移动
         self.direction_command = float(rw.get("direction_command", 0.0))
         # 预警圈交互塑形（默认 0 保持旧行为）
         self.enemy_expelled = float(rw.get("enemy_expelled", 0.0))
         self.defender_outside_defend = float(rw.get("defender_outside_defend", 0.0))
         self.attacker_in_warning = float(rw.get("attacker_in_warning", 0.0))
+        # 攻击方单位滞留在预警圈外的惩罚幅度（防守方视角对称为正奖励）
+        self.attacker_outside_warning = float(rw.get("attacker_outside_warning", 0.0))
         self.protected_target_lost = float(rw.get("protected_target_lost", 0.0))
         self.secondary_target_type = str(
             deep_get(cfg, "command_area.secondary_target_type", "") or ""
@@ -44,6 +56,7 @@ class RewardCalculator:
     def step_reward(self, events: Iterable[Dict], elapsed: float) -> float:
         reward = 0.0
         reward += self.time_penalty_per_second * elapsed
+        reward += self.defender_time_bonus * elapsed
         for event in events:
             etype = event.get("type")
             if etype == "damage":
@@ -60,16 +73,24 @@ class RewardCalculator:
             elif etype == "enemy_in_warning":
                 # 攻击方滞留在预警圈内：防守方视角为负塑形
                 reward -= self.attacker_in_warning * float(event.get("count", 0)) * float(event.get("dt", 0.0))
+            elif etype == "enemy_outside_warning":
+                # 攻击方滞留在预警圈外（畏战/贴边）：防守方视角对称为正奖励
+                reward += self.attacker_outside_warning * float(event.get("count", 0)) * float(event.get("dt", 0.0))
             elif etype == "defender_outside_defend":
                 # 防守方移动到预警圈方向（离开防御圈）：按单位/时间惩罚
                 reward += self.defender_outside_defend * float(event.get("count", 0)) * float(event.get("dt", 0.0))
             elif etype == "unit_died":
+                unit_type = event.get("unit_type")
+                # 优先使用单位本局实际价值（动态价值模式）；旧事件无 value 时回退类型价值
+                unit_value = float(event["value"]) if event.get("value") is not None else self.unit_values.get(unit_type, 0.0)
                 if event.get("team") == "ENEMY":
                     reward += self.enemy_kill
                     if float(event.get("threat", 0.0)) >= self.high_threat_threshold:
                         reward += self.high_threat_bonus
+                    reward += self.enemy_value * unit_value
                 elif event.get("team") == "FRIENDLY":
                     reward += self.friendly_loss
+                    reward -= self.own_loss_cost * unit_value
                     if self.secondary_target_type and event.get("unit_type") == self.secondary_target_type:
                         # 次级被保护目标被击毁：防守方额外惩罚（攻击方奖励在 torch 视角中对称发放）
                         reward += self.protected_target_lost

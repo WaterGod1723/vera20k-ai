@@ -1,0 +1,17 @@
+config=configs\attacker_shaped20_v15_cont1_league_reward_500k.yaml hash=46a6b73af4d7a28e policy=transformer steps=500000 out=E:\code\python\vera20k-ai\awacs-training\runs/warning_attacker_shaped20_v15_cont1_league_reward_500k
+[backend=torch] device=cuda dtype=float32 num_envs=256
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch_trainer] loaded init model: runs/warning_attacker_shaped20_v15_league_reward_1m/model.pt (steps=None)
+[torch_trainer] policy_team=ENEMY use_rnn=True directions=True
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): runs/warning_defender_shaped20_v13_secondary15_500k/model.pt
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt
+[torch_trainer] controlled_team=ENEMY opponent_pool=2 models=['runs/warning_defender_shaped20_v13_secondary15_500k/model.pt', 'runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt'] deterministic=True
+[torch iter   1/30] steps= 16384 return= 10.330 win=0.62 eps=491 force[</=/>]=237/20/234 pi=0.0195 vf=2.3510 ent=9.725 503 samples/s (32.6s)
+[torch iter   5/30] steps= 81920 return= 10.995 win=0.64 eps=474 force[</=/>]=214/26/234 pi=0.0059 vf=2.2739 ent=9.757 651 samples/s (125.9s)
+[torch iter  10/30] steps=163840 return= 10.815 win=0.63 eps=482 force[</=/>]=226/23/233 pi=0.0018 vf=2.1167 ent=10.266 682 samples/s (240.4s)
+[torch iter  15/30] steps=245760 return=  9.570 win=0.59 eps=483 force[</=/>]=250/37/196 pi=0.0119 vf=2.2257 ent=9.655 693 samples/s (354.7s)
+[torch iter  20/30] steps=327680 return= 11.780 win=0.66 eps=476 force[</=/>]=203/37/236 pi=0.0006 vf=1.9572 ent=9.891 697 samples/s (470.0s)
+[torch iter  25/30] steps=409600 return= 11.328 win=0.64 eps=468 force[</=/>]=224/30/214 pi=-0.0002 vf=2.0543 ent=9.818 701 samples/s (584.7s)
+[torch iter  30/30] steps=491520 return= 11.584 win=0.66 eps=478 force[</=/>]=219/25/234 pi=-0.0019 vf=1.6377 ent=9.862 702 samples/s (699.7s)
+done: {"iterations": 30, "steps_per_iter": 16384, "total_timesteps": 491520, "elapsed_sec": 699.69, "samples_per_sec": 702.5, "config_hash": "46a6b73af4d7a28e"}

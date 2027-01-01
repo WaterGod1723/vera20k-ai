@@ -86,6 +86,7 @@ class Battlefield:
         speed_scale: float = 1.0,
         damage_scale: float = 1.0,
         targetable: bool = True,
+        value: Optional[float] = None,
     ) -> Unit:
         if type_name not in self.specs:
             raise ValueError("未知单位类型: %s" % type_name)
@@ -114,6 +115,7 @@ class Battlefield:
             attackable_domains=spec.attackable_domains,
             fire_on_move=spec.fire_on_move,
             spawn_time=self.t,
+            value=float(spec.value if value is None else value),
         )
         unit.area_state = AreaState.INSIDE if self.area_contains(unit.x, unit.y) else AreaState.OUTSIDE
         if unit.area_state is AreaState.INSIDE:
@@ -285,6 +287,7 @@ class Battlefield:
                     "team": target.team.value,
                     "unit_type": target.type,
                     "category": target.category.value,
+                    "value": target.value,
                     "threat": threat_score(target, self.specs),
                     "killed_by_id": target.killed_by_id,
                 }
@@ -329,6 +332,7 @@ class Battlefield:
                 events.append({"type": "enemy_breakthrough", "unit_id": unit.id})
         # 奖励塑形所需区域统计：存活敌方在预警圈内数量、存活己方机动单位在防御圈外数量
         enemy_inside = 0
+        enemy_outside = 0
         friendly_outside_defend = 0
         for uid in sorted(units):
             unit = units[uid]
@@ -336,6 +340,8 @@ class Battlefield:
                 continue
             if unit.team is Team.ENEMY and unit.area_state is AreaState.INSIDE:
                 enemy_inside += 1
+            elif unit.team is Team.ENEMY:
+                enemy_outside += 1
             elif (
                 unit.team is Team.FRIENDLY
                 and unit.category is Category.MOBILE
@@ -344,6 +350,8 @@ class Battlefield:
                 friendly_outside_defend += 1
         if enemy_inside:
             events.append({"type": "enemy_in_warning", "count": enemy_inside, "dt": dt})
+        if enemy_outside:
+            events.append({"type": "enemy_outside_warning", "count": enemy_outside, "dt": dt})
         if friendly_outside_defend:
             events.append({"type": "defender_outside_defend", "count": friendly_outside_defend, "dt": dt})
         return events

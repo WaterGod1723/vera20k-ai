@@ -62,6 +62,7 @@ class BattlefieldEnv(gym.Env):
                 hp_scale=item.get("hp_scale", 1.0),
                 speed_scale=item.get("speed_scale", 1.0),
                 damage_scale=item.get("damage_scale", 1.0),
+                value=item.get("value", None),
             )
 
         self.scheduler = DecisionScheduler(self.cfg)

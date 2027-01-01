@@ -1,0 +1,36 @@
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): E:\code\python\vera20k-ai\awacs-training\runs\warning_defender_shaped20_v13_secondary15_500k\model.pt
+== attacker v15 @ cont1 rules ==
+overall            n= 500 att_win=0.594 def_win=0.406 timeout=0.004 att_cost= 32.31 def_cost= 93.91 cost_ratio=0.344 exch=2.907 att_mob=32.31 def_mob=35.68 mob_ratio=0.905 time=52.6 att_ret=+9.860
+attacker_less      n= 270 att_win=0.267 def_win=0.733 timeout=0.007 att_cost= 35.18 def_cost= 60.32 cost_ratio=0.583 exch=1.714 att_mob=35.18 def_mob=26.64 mob_ratio=1.321 time=50.3 att_ret=+1.494
+attacker_equal     n=  30 att_win=1.000 def_win=0.000 timeout=0.000 att_cost= 32.69 def_cost=119.51 cost_ratio=0.274 exch=3.656 att_mob=32.69 def_mob=50.37 mob_ratio=0.649 time=60.8 att_ret=+17.560
+attacker_more      n= 200 att_win=0.975 def_win=0.025 timeout=0.000 att_cost= 28.37 def_cost=135.43 cost_ratio=0.209 exch=4.774 att_mob=28.37 def_mob=45.69 mob_ratio=0.621 time=54.4 att_ret=+19.998
+tank_vs_tank       n=  50 att_win=0.440 def_win=0.560 timeout=0.000 att_cost= 42.47 def_cost= 79.89 cost_ratio=0.532 exch=1.881 att_mob=42.47 def_mob=34.25 mob_ratio=1.240 time=49.3 att_ret=+5.596
+mixed_aa_vs_air    n=  50 att_win=0.660 def_win=0.340 timeout=0.000 att_cost= 31.17 def_cost=103.34 cost_ratio=0.302 exch=3.315 att_mob=31.17 def_mob=36.56 mob_ratio=0.853 time=45.5 att_ret=+12.686
+friendly_advantage n=  50 att_win=0.540 def_win=0.460 timeout=0.020 att_cost= 30.78 def_cost= 93.46 cost_ratio=0.329 exch=3.036 att_mob=30.78 def_mob=35.91 mob_ratio=0.857 time=52.6 att_ret=+9.409
+enemy_advantage    n=  50 att_win=0.460 def_win=0.540 timeout=0.000 att_cost= 39.09 def_cost= 85.26 cost_ratio=0.458 exch=2.181 att_mob=39.09 def_mob=33.35 mob_ratio=1.172 time=47.6 att_ret=+7.080
+multi_direction    n=  50 att_win=0.560 def_win=0.440 timeout=0.020 att_cost= 32.51 def_cost= 94.93 cost_ratio=0.342 exch=2.920 att_mob=32.51 def_mob=34.96 mob_ratio=0.930 time=57.8 att_ret=+9.520
+artillery_priority n=  50 att_win=0.820 def_win=0.180 timeout=0.000 att_cost= 21.48 def_cost=114.05 cost_ratio=0.188 exch=5.310 att_mob=21.48 def_mob=39.90 mob_ratio=0.538 time=64.3 att_ret=+15.283
+after_losses       n=  50 att_win=0.940 def_win=0.060 timeout=0.000 att_cost= 12.02 def_cost=123.81 cost_ratio=0.097 exch=10.300 att_mob=12.02 def_mob=38.67 mob_ratio=0.311 time=55.5 att_ret=+20.052
+mirror_tank        n=  50 att_win=0.440 def_win=0.560 timeout=0.000 att_cost= 42.47 def_cost= 79.89 cost_ratio=0.532 exch=1.881 att_mob=42.47 def_mob=34.25 mob_ratio=1.240 time=49.3 att_ret=+5.596
+mirror_mixed       n=  50 att_win=0.460 def_win=0.540 timeout=0.000 att_cost= 40.67 def_cost= 69.86 cost_ratio=0.582 exch=1.718 att_mob=40.67 def_mob=35.11 mob_ratio=1.158 time=50.2 att_ret=+3.369
+random             n=  50 att_win=0.620 def_win=0.380 timeout=0.000 att_cost= 30.42 def_cost= 94.65 cost_ratio=0.321 exch=3.112 att_mob=30.42 def_mob=33.87 mob_ratio=0.898 time=53.5 att_ret=+10.004
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): E:\code\python\vera20k-ai\awacs-training\runs\warning_defender_shaped20_v13_secondary15_500k\model.pt
+== attacker v15 cont1 ==
+overall            n= 500 att_win=0.604 def_win=0.396 timeout=0.006 att_cost= 32.16 def_cost= 95.39 cost_ratio=0.337 exch=2.966 att_mob=32.16 def_mob=36.26 mob_ratio=0.887 time=54.8 att_ret=+10.150
+attacker_less      n= 270 att_win=0.281 def_win=0.719 timeout=0.011 att_cost= 34.75 def_cost= 61.50 cost_ratio=0.565 exch=1.770 att_mob=34.75 def_mob=27.32 mob_ratio=1.272 time=52.8 att_ret=+1.805
+attacker_equal     n=  30 att_win=0.933 def_win=0.067 timeout=0.000 att_cost= 33.23 def_cost=114.43 cost_ratio=0.290 exch=3.444 att_mob=33.23 def_mob=51.16 mob_ratio=0.650 time=61.5 att_ret=+15.856
+attacker_more      n= 200 att_win=0.990 def_win=0.010 timeout=0.000 att_cost= 28.51 def_cost=138.29 cost_ratio=0.206 exch=4.851 att_mob=28.51 def_mob=46.09 mob_ratio=0.619 time=56.6 att_ret=+20.560
+tank_vs_tank       n=  50 att_win=0.440 def_win=0.560 timeout=0.000 att_cost= 42.55 def_cost= 81.19 cost_ratio=0.524 exch=1.908 att_mob=42.55 def_mob=33.69 mob_ratio=1.263 time=51.5 att_ret=+5.729
+mixed_aa_vs_air    n=  50 att_win=0.640 def_win=0.360 timeout=0.000 att_cost= 31.61 def_cost=100.16 cost_ratio=0.316 exch=3.168 att_mob=31.61 def_mob=37.10 mob_ratio=0.852 time=43.0 att_ret=+11.972
+friendly_advantage n=  50 att_win=0.620 def_win=0.380 timeout=0.000 att_cost= 30.63 def_cost= 96.85 cost_ratio=0.316 exch=3.162 att_mob=30.63 def_mob=35.40 mob_ratio=0.865 time=56.4 att_ret=+10.621
+enemy_advantage    n=  50 att_win=0.480 def_win=0.520 timeout=0.000 att_cost= 39.09 def_cost= 85.17 cost_ratio=0.459 exch=2.179 att_mob=39.09 def_mob=33.69 mob_ratio=1.160 time=53.4 att_ret=+7.158
+multi_direction    n=  50 att_win=0.540 def_win=0.460 timeout=0.020 att_cost= 31.72 def_cost= 92.34 cost_ratio=0.343 exch=2.911 att_mob=31.72 def_mob=34.91 mob_ratio=0.908 time=53.6 att_ret=+9.117
+artillery_priority n=  50 att_win=0.800 def_win=0.200 timeout=0.040 att_cost= 20.88 def_cost=116.63 cost_ratio=0.179 exch=5.587 att_mob=20.88 def_mob=40.24 mob_ratio=0.519 time=70.8 att_ret=+15.355
+after_losses       n=  50 att_win=0.960 def_win=0.040 timeout=0.000 att_cost= 11.07 def_cost=129.35 cost_ratio=0.086 exch=11.683 att_mob=11.07 def_mob=41.67 mob_ratio=0.266 time=60.3 att_ret=+21.080
+mirror_tank        n=  50 att_win=0.440 def_win=0.560 timeout=0.000 att_cost= 42.55 def_cost= 81.19 cost_ratio=0.524 exch=1.908 att_mob=42.55 def_mob=33.69 mob_ratio=1.263 time=51.5 att_ret=+5.729
+mirror_mixed       n=  50 att_win=0.480 def_win=0.520 timeout=0.000 att_cost= 40.91 def_cost= 71.76 cost_ratio=0.570 exch=1.754 att_mob=40.91 def_mob=34.99 mob_ratio=1.169 time=49.3 att_ret=+4.018
+random             n=  50 att_win=0.640 def_win=0.360 timeout=0.000 att_cost= 30.62 def_cost= 99.26 cost_ratio=0.309 exch=3.241 att_mob=30.62 def_mob=37.20 mob_ratio=0.823 time=58.5 att_ret=+10.721
+saved E:\code\python\vera20k-ai\awacs-training\runs\warning_attacker_shaped20_v15_cont1_league_reward_500k\eval_dynamic.json
+delta cost_ratio=-0.0068 win=0.0100 mobile_ratio=-0.0183 return=0.2902

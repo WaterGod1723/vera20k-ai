@@ -63,6 +63,7 @@ class UnitTypeSpec:
     attack_cooldown: float
     attackable_domains: FrozenSet[Domain]
     threat: float
+    value: float = 0.0
     radius: float = 0.0
     fire_on_move: bool = False
     behavior: Optional[str] = None
@@ -84,6 +85,7 @@ def parse_unit_types(cfg: Dict) -> Dict[str, UnitTypeSpec]:
             attack_cooldown=float(item.get("attack_cooldown", 1.0)),
             attackable_domains=frozenset(Domain(d) for d in item.get("attackable_domains", [])),
             threat=float(item.get("threat", 0.0)),
+            value=float(item.get("value", item.get("threat", 0.0))),
             radius=float(item.get("radius", 0.0)),
             fire_on_move=bool(item.get("fire_on_move", False)),
             behavior=item.get("behavior"),
@@ -134,6 +136,8 @@ class Unit:
     kills: int = 0
     dead_cause: Optional[DeadCause] = None
     killed_by_id: Optional[int] = None
+    # 本局实际价值（静态模式=类型 value；动态价值模式=类型 value × 本局倍率）
+    value: float = 0.0
 
     @property
     def alive(self) -> bool:
@@ -160,6 +164,7 @@ def snapshot(unit: Unit, specs: Dict[str, UnitTypeSpec]) -> Dict:
         "id": unit.id,
         "team": unit.team.value,
         "type": unit.type,
+        "value": unit.value,
         "domain": unit.domain.value,
         "category": unit.category.value,
         "targetable": unit.targetable,

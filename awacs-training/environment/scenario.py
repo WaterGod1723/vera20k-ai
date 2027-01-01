@@ -97,6 +97,24 @@ def _scenario_count(cfg: Dict, key: str) -> Optional[int]:
     return count
 
 
+def _scenario_count_range(cfg: Dict, key: str) -> Optional[tuple]:
+    """读取兵力数量随机区间 [min, max]；未配置返回 None。"""
+    raw = deep_get(cfg, key, None)
+    if raw is None:
+        return None
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise ValueError("scenario.%s 必须是 [min, max]" % key.split(".")[-1])
+    if isinstance(raw[0], bool) or isinstance(raw[1], bool):
+        raise ValueError("scenario.%s 必须是整数区间" % key.split(".")[-1])
+    try:
+        lo, hi = int(raw[0]), int(raw[1])
+    except (TypeError, ValueError):
+        raise ValueError("scenario.%s 必须是整数区间" % key.split(".")[-1])
+    if lo <= 0 or hi < lo:
+        raise ValueError("scenario.%s 必须满足 0 < min <= max" % key.split(".")[-1])
+    return lo, hi
+
+
 def _resize_force(base: List[str], count: Optional[int], pool: List[str], rng: np.random.Generator) -> List[str]:
     """按指定数量调整预设编制：不足则轮转重复原编制，过多则截断；空编制从兵种池随机补足。"""
     if count is None:
@@ -128,14 +146,63 @@ def _sample_scales(cfg: Dict, rng: np.random.Generator) -> Dict[str, float]:
     }
 
 
+def _assign_dynamic_values(cfg: Dict, units: List[Dict], rng: np.random.Generator) -> None:
+    """动态价值模式：在场景生成末尾为每个单位独立抽取价值倍率。
+
+    倍率区间取自 value.multiplier_range（默认 [0.5, 1.5]），实际价值 = 类型价值 × 倍率；
+    同一类型不同单位可有不同价值，不同类型价值区间重叠，迫使策略读取观察中的 value 特征。
+    只在 value.dynamic=true 时调用，不改变静态模式的随机数序列。
+    """
+    if not bool(deep_get(cfg, "value.dynamic", False)):
+        return
+    raw = deep_get(cfg, "value.multiplier_range", [0.5, 1.5])
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        raise ValueError("value.multiplier_range 必须是 [min, max]")
+    lo, hi = float(raw[0]), float(raw[1])
+    if lo <= 0.0 or hi < lo:
+        raise ValueError("value.multiplier_range 必须满足 0 < min <= max")
+    # 可选 value.mobile_range=[a,b]：机动单位的价值直接从 [a,b] 均匀抽取，与类型解耦，
+    # 迫使策略必须读取观察中的价值特征（否则同类型高/低价值单位无法区分）。
+    # 固定目标仍按 multiplier_range 围绕类型基础价值抖动。
+    mobile_raw = deep_get(cfg, "value.mobile_range", None)
+    mobile_range = None
+    if mobile_raw is not None:
+        if not isinstance(mobile_raw, (list, tuple)) or len(mobile_raw) != 2:
+            raise ValueError("value.mobile_range 必须是 [min, max]")
+        ml, mh = float(mobile_raw[0]), float(mobile_raw[1])
+        if ml <= 0.0 or mh < ml:
+            raise ValueError("value.mobile_range 必须满足 0 < min <= max")
+        mobile_range = (ml, mh)
+    type_cfg = deep_get(cfg, "unit_types", {}) or {}
+    for unit in units:
+        spec = type_cfg.get(unit["type"], {}) or {}
+        base = float(spec.get("value", spec.get("threat", 0.0)))
+        is_mobile = str(spec.get("category", "MOBILE")).upper() == "MOBILE"
+        if mobile_range is not None and is_mobile:
+            unit["value"] = float(rng.uniform(mobile_range[0], mobile_range[1]))
+            unit["value_multiplier"] = unit["value"] / base if base > 0.0 else 0.0
+        else:
+            multiplier = float(rng.uniform(lo, hi))
+            unit["value"] = base * multiplier
+            unit["value_multiplier"] = multiplier
+
+
 def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
     """生成一个场景。name 为 None 时按配置随机挑一个预设。"""
     rng = np.random.default_rng(int(seed))
     names = list(deep_get(cfg, "scenario.names", list(PRESETS.keys())))
     if name is None:
         name = str(rng.choice(names))
-    friendly_override = _scenario_count(cfg, "scenario.friendly_count")
-    enemy_override = _scenario_count(cfg, "scenario.enemy_count")
+    friendly_range_cfg = _scenario_count_range(cfg, "scenario.friendly_count_range")
+    enemy_range_cfg = _scenario_count_range(cfg, "scenario.enemy_count_range")
+    if friendly_range_cfg is not None:
+        friendly_override = int(rng.integers(friendly_range_cfg[0], friendly_range_cfg[1] + 1))
+    else:
+        friendly_override = _scenario_count(cfg, "scenario.friendly_count")
+    if enemy_range_cfg is not None:
+        enemy_override = int(rng.integers(enemy_range_cfg[0], enemy_range_cfg[1] + 1))
+    else:
+        enemy_override = _scenario_count(cfg, "scenario.enemy_count")
     if name == "random":
         preset = {
             "mission_type": 6,
@@ -308,6 +375,8 @@ def generate_scenario(cfg: Dict, seed: int, name: str = None) -> Dict:
                         "damage_scale": 1.0,
                     }
                 )
+
+    _assign_dynamic_values(cfg, units, rng)
 
     return {
         "name": name,

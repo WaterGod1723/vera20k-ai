@@ -1,0 +1,25 @@
+config=configs\attacker_shaped20_v15_league_reward_1m.yaml hash=e2ba2bc76f203c50 policy=transformer steps=1000000 out=E:\code\python\vera20k-ai\awacs-training\runs/warning_attacker_shaped20_v15_league_reward_1m
+[backend=torch] device=cuda dtype=float32 num_envs=256
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): runs/warning_attacker_shaped20_v14_geometry_secondary15_500k/model.pt
+[torch_trainer] loaded init model: runs/warning_attacker_shaped20_v14_geometry_secondary15_500k/model.pt (steps=None)
+[torch_trainer] policy_team=ENEMY use_rnn=True directions=True
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): runs/warning_defender_shaped20_v13_secondary15_500k/model.pt
+[policy] 妫€鏌ョ偣瑙傚療鐗瑰緛缁村害灏戜簬褰撳墠閰嶇疆锛屽凡鍦ㄨ緭鍏ュ眰鏈熬琛ラ浂鍒?f_proj.0.weight+1, e_proj.0.weight+2): runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt
+[torch_trainer] controlled_team=ENEMY opponent_pool=2 models=['runs/warning_defender_shaped20_v13_secondary15_500k/model.pt', 'runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt'] deterministic=True
+[torch iter   1/61] steps= 16384 return=  9.143 win=0.60 eps=508 force[</=/>]=243/22/243 pi=0.0596 vf=2.7606 ent=9.487 547 samples/s (29.9s)
+[torch iter   5/61] steps= 81920 return=  9.277 win=0.61 eps=515 force[</=/>]=250/33/232 pi=0.0071 vf=2.3665 ent=9.309 608 samples/s (134.8s)
+[torch iter  10/61] steps=163840 return=  9.043 win=0.60 eps=505 force[</=/>]=253/21/231 pi=0.0069 vf=2.1750 ent=9.604 655 samples/s (250.3s)
+[torch iter  15/61] steps=245760 return=  9.345 win=0.61 eps=522 force[</=/>]=243/39/240 pi=0.0077 vf=2.4322 ent=9.690 673 samples/s (365.3s)
+[torch iter  20/61] steps=327680 return= 10.074 win=0.63 eps=511 force[</=/>]=240/29/242 pi=0.0026 vf=2.2818 ent=9.832 682 samples/s (480.1s)
+[torch iter  25/61] steps=409600 return=  9.804 win=0.62 eps=501 force[</=/>]=233/39/229 pi=0.0011 vf=2.3467 ent=9.379 688 samples/s (595.0s)
+[torch iter  30/61] steps=491520 return= 10.025 win=0.62 eps=500 force[</=/>]=243/27/230 pi=0.0084 vf=1.8542 ent=9.427 689 samples/s (713.6s)
+[torch iter  35/61] steps=573440 return=  9.719 win=0.60 eps=497 force[</=/>]=241/18/238 pi=0.0002 vf=2.2300 ent=9.649 692 samples/s (829.0s)
+[torch iter  40/61] steps=655360 return=  9.720 win=0.59 eps=496 force[</=/>]=244/34/218 pi=0.0001 vf=2.1205 ent=9.351 694 samples/s (944.0s)
+[torch iter  45/61] steps=737280 return= 11.601 win=0.67 eps=480 force[</=/>]=211/29/240 pi=-0.0015 vf=2.0206 ent=9.825 696 samples/s (1058.7s)
+[torch iter  50/61] steps=819200 return= 10.461 win=0.63 eps=482 force[</=/>]=226/44/212 pi=-0.0010 vf=2.3132 ent=9.441 698 samples/s (1174.0s)
+[torch iter  55/61] steps=901120 return= 11.738 win=0.66 eps=477 force[</=/>]=219/23/235 pi=-0.0011 vf=1.9897 ent=9.606 699 samples/s (1288.7s)
+[torch iter  60/61] steps=983040 return= 11.032 win=0.65 eps=491 force[</=/>]=228/35/228 pi=-0.0023 vf=2.2165 ent=9.717 700 samples/s (1404.1s)
+[torch iter  61/61] steps=999424 return= 10.744 win=0.63 eps=483 force[</=/>]=236/29/218 pi=-0.0018 vf=2.0835 ent=9.318 700 samples/s (1427.2s)
+done: {"iterations": 61, "steps_per_iter": 16384, "total_timesteps": 999424, "elapsed_sec": 1427.17, "samples_per_sec": 700.3, "config_hash": "e2ba2bc76f203c50"}

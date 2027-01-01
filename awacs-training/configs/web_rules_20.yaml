@@ -27,16 +27,16 @@ command_area:
   center_x: 0.0
   center_y: 0.0
   radius: 20.0
-  warning_radius: 24.0
-  defend_radius: 7.0
+  warning_radius: 20.0
+  defend_radius: 15.0
   # 中心保护对象：unit_types 中的建筑类型名；留空不生成保护对象（旧规则兼容）
   protected_target_type: protected_target
-  # 20 单位规则：1000 HP，避免 20 个攻击单位集火瞬间摧毁中心目标
-  defend_target_hp: 1000.0
+  # Web 演示规则：500 HP，让攻击方在有限对局时间内能真正打掉/打残中心目标
+  defend_target_hp: 500.0
   # 预警圈内随机次级被保护固定目标（1~5 个），不影响胜负；丢失时惩罚防守方、奖励攻击方
   secondary_target_type: secondary_target
   secondary_target_count_range: [1, 5]
-  secondary_target_radius_range: [8.0, 22.0]
+  secondary_target_radius_range: [8.0, 13.0]
   # 敌方进入防御圈是否直接判负（突破）；新规则下不算胜利
   breakthrough_ends_episode: false
   # 全歼防守方机动单位（中心保护对象仍存活）也判攻击方胜利

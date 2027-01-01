@@ -56,6 +56,8 @@ class PPOTrainer:
         torch.manual_seed(seed)
 
         self.policy = Policy(cfg)
+        if self.policy.use_rnn:
+            raise ValueError("CPU 模拟器后端暂不支持 RNN 记忆策略，请使用 training.sim_backend: torch")
         self.optimizer = torch.optim.Adam(self.policy.net.parameters(), lr=self._lr(), eps=1e-5)
 
         self.num_envs = int(deep_get(cfg, "training.num_envs", 8))
@@ -123,7 +125,7 @@ class PPOTrainer:
 
         with torch.no_grad():
             t = self.policy.tensors(obs)
-            _, last_value = self.policy.net(**t)
+            _, last_value, _ = self.policy.net(**t)
             last_value = last_value.cpu().numpy()
 
         buf_obs = {k: np.stack(v, axis=0) for k, v in buf_obs.items()}

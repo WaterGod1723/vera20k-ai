@@ -168,6 +168,7 @@ python3 evaluation/evaluate_attacker.py --config configs/defender_shaped20_300k.
 - `reward.enemy_expelled`：存活攻击方从预警圈内移动到圈外，防守方获得奖励（攻击方视角对称扣分）。
 - `reward.defender_outside_defend`：防守方机动单位离开防御圈（朝预警圈方向）时，按“单位·秒”惩罚；攻击方视角对称得分。
 - `reward.attacker_in_warning`：攻击方单位滞留在预警圈内时，按“单位·秒”奖励（防守方视角对称扣分）。
+- `reward.attacker_outside_warning`：攻击方单位滞留在预警圈外时，按“单位·秒”惩罚（防守方视角对称得分）；用于抑制攻击方在劣势局畏战、逃到地图边缘苟到超时的行为（旧配置默认 0）。
 - `reward.protected_target_lost`：次级被保护固定目标被击毁时防守方的额外惩罚，攻击方获得对称正奖励（负值配置，攻击方取相反数）。
 
 次级保护目标由 `command_area.secondary_target_type: secondary_target`、`secondary_target_count_range: [1, 5]` 与 `secondary_target_radius_range: [8, 22]` 控制，每局在预警圈内随机生成 1~5 个 `STRUCTURE` 目标，不进入双方机动单位槽、不影响胜负判定（只有中心 `protected_target` 被毁才判防守失败或全歼攻击方才判防守胜）。20 机动单位 + 1 中心保护对象 + 最多 5 个次级目标需要 26 个原始槽位，因此 20 单位训练/Web 规则配置的 `max_*_slots` 为 26；Web 对外单位上限仍为 20（`replay_web` 扣掉保护对象占用的槽位）。
@@ -224,6 +225,236 @@ python3 evaluation/evaluate_attacker.py --config configs/attacker_shaped20_v5_50
 
 固定出生下，攻击方 v6 对防守方 v7 的 500 局攻击方胜率为 **0.580**（防守方 0.420），低于随机出生时的 0.708，说明单侧出生本身确实让防守方更容易守。随后 `configs/attacker_shaped20_v7_fixed_500k.yaml` 从 v6 热启动，在固定单侧出生下对防守方 v7 训练 491,520 步，500 局评估攻击方胜率提升到 **0.908**（防守方 0.092），训练末段 rollout 胜率 0.95；全歼防守方获胜占 0.096，平均对局 55.4 秒。即固定出生后模型仍能通过训练学会集中突破和机动，而不是依赖初始包围。Web 默认攻击方切换为 `warning_attacker_shaped20_v7_fixed_500k`。
 
+### 防守方 v8（固定出生）：以攻击方 v7 为对手继续迭代
+
+`configs/defender_shaped20_v8_fixed_1m.yaml` 从防守方 v7 权重热启动，在固定单侧出生规则下以冻结的攻击方 v7 为对手继续训练 999,424 步（RTX 4050 / CUDA 约 12 分钟，1,414 samples/s）。500 局评估（每场景 50 局、seed-base 1000）防守方胜率 **0.214**（攻击方 0.786），相比防守方 v7 对同一攻击方的 0.092 明显提升；平均对局时长 63.3 秒，平均击毁攻击方 10.35 个，超时率 0.194，攻击方全歼防守方机动单位获胜占 0.120。分场景中 `mirror_mixed` 防守方胜率 0.78、`enemy_advantage` 0.46、`tank_vs_tank`/`mirror_tank` 0.32、`random` 0.12，`friendly_advantage`/`after_losses`/`multi_direction` 仅 0.02；训练末段 rollout 胜率仍在上行（0.19→0.20）。Web 默认防守方切换为 `warning_defender_shaped20_v8_fixed_1m`，随后以防守方 v8 为对手训练攻击方 v8。
+
+### 攻击方 v8（固定出生）：以防守方 v8 为对手继续迭代
+
+`configs/attacker_shaped20_v8_fixed_500k.yaml` 从攻击方 v7 热启动，对阵冻结的防守方 v8 训练 491,520 步（CUDA 约 6 分钟，1,388 samples/s），训练末段 rollout 胜率 1.00。500 局评估（每场景 50 局、seed-base 1000）攻击方胜率 **0.996**（防守方 0.004），平均对局 44.2 秒，全歼防守方机动单位获胜占全部对局 0.238；除 `tank_vs_tank`/`mirror_tank` 为 0.98（防守方靠超时赢 0.02）外其余 8 个场景攻击方全胜。Web 默认攻击方切换为 `warning_attacker_shaped20_v8_fixed_500k`，随后防守方 v9 引入 RNN 记忆模块对阵攻击方 v8。
+
+### 攻击方 v9（固定出生）：修复劣势局逃到地图边缘拖延超时的问题
+
+回放观察发现攻击方 v8 在劣势局会让部分单位逃到地图边界/预警圈外“苟着”拖到超时：防守方获胜的 200 局评估中，超时局末平均有 1.26 个攻击方单位位于预警圈外（74% 的超时局至少有 1 个圈外单位），因为躲藏可避免 `friendly_loss: -5.0` 的阵亡扣分，而超时判负与战败同为 -100。
+
+为此新增奖励项 `reward.attacker_outside_warning`（存活攻击方滞留预警圈外按“单位·秒”惩罚，防守方视角对称得分），CPU/torch 模拟器与 `RewardCalculator` 同步实现，并在 `evaluate_attacker.py` 增加 `avg_attacker_outside`、`attacker_outside_ratio` 诊断指标。`configs/attacker_shaped20_v9_fixed_500k.yaml` 从攻击方 v8 热启动，对手换为防守方 v9 cont6（带 RNN），`attacker_outside_warning: 0.1`、`attacker_in_warning: 0.03`，训练 491,520 步（CUDA 约 6 分钟，1,395 samples/s），训练末段 rollout 胜率从 0.85 升至 0.96。
+
+评估对比（对手防守方 v9 cont6，20 局/场景、共 200 局）：
+
+| 指标 | 攻击方 v8 | 攻击方 v9 |
+|---|---:|---:|
+| 攻击方胜率（seed-base 1000 / 2000） | 0.635 / 0.680 | **0.825 / 0.830** |
+| 防守方胜率（seed-base 1000 / 2000） | 0.365 / 0.320 | **0.175 / 0.170** |
+| 超时率 | 0.210 | 0.135 |
+| 平均击毁防守方 / 攻击方损失 | 12.04 / 13.74 | 14.14 / 11.21 |
+| 全部局圈外占比 | 0.169 | 0.126 |
+| 超时败局末圈外单位数 / 圈外占比 | 1.26 / 0.251 | **0.37 / 0.092** |
+| 超时败局中至少 1 个单位在圈外的比例 | 0.74 | **0.22** |
+
+v9 不仅大幅提升攻击方胜率（约 +0.15~0.19），也把“超时败局中逃到圈外”的现象压低了约七成，并更多通过全歼防守方机动单位取胜（`defender_wipe_win_rate` 0.285→0.430）。Web 默认攻击方切换为 `warning_attacker_shaped20_v9_fixed_500k`。
+
+### 价值型奖励与随机兵力：攻击方 v10 / 防守方 v10
+
+需求调整为“不以胜败为基准，以损毁敌方价值和己方代价为主要奖励；防守方防守时间奖励、攻击方攻击时间负向惩罚；中心保护对象为高价值目标；攻击方兵力从少于到多于防守方随机变化”。实现如下（旧配置不启用时保持原行为）：
+
+- `unit_types.<type>.value`：单位价值。未配置时回退为 `threat`。v10 配置：tank=3、anti_air=2、infantry=1、artillery=5、aircraft=4、secondary_target=5、**protected_target=50**（高价值目标）。
+- `reward.enemy_value` / `reward.own_loss_cost`：击毁敌方单位按其价值乘以 `enemy_value` 加分；己方单位损失按其价值乘以 `own_loss_cost` 扣分（按视角对称：攻击方击毁守方得正分、损失攻击方扣分；防守方同理）。
+- `reward.defender_time_bonus`：防守方按防守时间每秒获得奖励；`reward.attacker_time_penalty`：攻击方按攻击时间每秒扣分。
+- 终局胜负奖励（`win_bonus`、`lose_penalty`、`defend_fail`、`enemy_kill`、`friendly_loss` 等）在 v10 配置中全部设为 0，胜负结果只通过单位价值（含 50 价值的中心保护目标）与时间项体现；仅保留极小的 `damage_dealt: 0.005`、方向命令成本 `-0.2` 与 `attacker_outside_warning: 0.05` 作为辅助塑形。
+- `scenario.friendly_count_range` / `scenario.enemy_count_range`：每局按种子随机抽取双方兵力数量（覆盖所有预设与 `random`）；v10 配置为防守方 10~16、攻击方 6~20，使攻击方可能少于、等于或远多于防守方。
+- `evaluation/evaluate_attacker.py` 新增 `avg_policy_return`（按训练奖励计算的平均回报，用于衡量价值型目标完成度）与圈外诊断指标。
+
+训练与评估（`configs/attacker_shaped20_v10_value_random_500k.yaml`、`configs/defender_shaped20_v10_value_random_500k.yaml`，各 491,520 步）：
+
+| 模型/对手 | 规则胜率（攻击方/防守方） | 平均回报（新奖励） | 平均时长 | 超时率 | 攻方圈外占比 |
+|---|---:|---:|---:|---:|---:|
+| 攻击方 v9（随机兵力配置评估，对 cont6） | 0.438 / 0.562 | -3.118 | 86.4s | 0.500 | 0.298 |
+| **攻击方 v10**（对 cont6） | 0.442 / 0.558 | **-0.105** | 53.3s | 0.090 | 0.156 |
+| 防守方 cont6（对攻击方 v10） | 0.558 / 0.442 | -1.274 | 53.3s | 0.090 | 0.156 |
+| **防守方 v10**（对攻击方 v10） | 0.556 / 0.444 | **-0.963** | 55.3s | 0.140 | 0.164 |
+
+（上述对比均为随机兵力、500 局、seed-base 4000。攻击方 v10 在新奖励目标上大幅优于 v9：回报 -3.118→-0.105、时长 86s→53s、超时率 0.50→0.09；规则胜率基本持平，符合“奖励不再以胜负为基准”。防守方 v10 规则胜率与 cont6 持平、新奖励回报有所改善。）
+
+固定兵力模式对比（每模式 100 局、seed-base 6000，防守方胜率 / 攻击方胜率）：
+
+| 攻击方 vs 防守方数量 | v9 vs cont6 旧组合 | v10 新组合 |
+|---|---:|---:|
+| 8 vs 14（攻方少于守方） | 0.07 / 0.93 | 0.08 / 0.92 |
+| 10 vs 16（攻方少于守方） | 0.10 / 0.90 | 0.10 / 0.90 |
+| 12 vs 12（均势） | 0.43 / 0.57 | 0.48 / 0.52 |
+| 16 vs 16（均势） | 0.48 / 0.52 | 0.43 / 0.57 |
+| 20 vs 16（攻方多于守方） | 0.75 / 0.25 | **0.91 / 0.09** |
+| 20 vs 12（攻方远多于守方） | 0.74 / 0.26 | **0.98 / 0.02** |
+
+随机兵力训练使 v10 在攻击方数量较多时优势明显扩大，同时保留了兵力劣势时的合理劣势；模型可通过 Web 下拉框选择，Web 默认对局仍保留规则胜率更均衡的 `warning_attacker_shaped20_v9_fixed_500k` vs `warning_defender_shaped20_v9_fixed_cont6_1m`。
+
+### 大战场与更长超时：防守方 v11（以少胜多验证）
+
+为给模型更多操作与反应时间，新增 `configs/defender_shaped20_v11_bigmap_500k.yaml` 与续训 `configs/defender_shaped20_v11_bigmap_cont1_500k.yaml`：战场从 [-30,30]² 扩大到 **[-45,45]²**（`pos_scale: 45`），超时从 120s 延长到 **180s**，攻击方固定出生距离从 28 改为 **36**（预警圈仍为 24，进场距离增加约 12），其余沿用 v10 的价值型奖励、随机兵力（守 10~16、攻 6~20）与 RNN 记忆；从防守方 v10 热启动，对手为冻结的攻击方 v10，共训练 1M 步（两段各 491,520 步，约 11 分钟/段）。训练 rollout 回报从 -1.40 提升到约 -0.86 后进入波动平台（第二段 -0.99→-0.86，无明显继续提升）。
+
+大战场规则下固定兵力对比（每组合 100 局，seed-base 7000；防守方 v10 基线 / v11 首段 / v11 续训一段；防守方胜率即攻击方胜率的反向）：
+
+| 攻击 vs 防守数量 | 防守方胜率 v10 基线 | v11 首段 | v11 续训一段 |
+|---|---:|---:|---:|
+| 20 vs 12（守方少 8 个） | 0.07 | 0.06 | 0.02 |
+| 20 vs 16（守方少 4 个） | 0.19 | 0.16 | 0.17 |
+| 16 vs 12（守方少 4 个） | 0.18 | 0.11 | 0.17 |
+| 12 vs 12（均势） | 0.62 | 0.59 | 0.62 |
+| 12 vs 8（守方少 4 个） | 0.04 | 0.04 | 0.02 |
+| 8 vs 14（守方多 6 个） | 0.92 | 0.91 | 0.89 |
+
+随机兵力条件统计（大战场规则、500 局、seed-base 4000，对攻击方 v10）：
+
+| 兵力条件 | 局数 | v10 基线防守胜率 | v11 cont1 防守胜率 | v11 cont1 平均回报 |
+|---|---:|---:|---:|---:|
+| 攻方多于守方（守方以少打多） | 200 | 0.225 | 0.220 | -1.480（v10 -2.601） |
+| 攻守相等 | 30 | 0.600 | 0.533 | -0.758（v10 -0.874） |
+| 守方多于攻方 | 270 | 0.870 | 0.896 | 2.103（v10 1.453） |
+| 攻方 ≥ 守方 +4 | 90 | 0.044 | 0.011 | -1.907（v10 -3.303） |
+| 攻方 ≥ 守方 +8 | 20 | 0.050 | 0.000 | -2.400（v10 -3.627） |
+
+结论：**经过大战场 + 180s 超时下的 1M 步训练，“以少胜多”并没有大量出现**；防守方胜场仍主要来自兵力相当或占优时全歼攻击方/拖到超时，攻方明显多于守方时防守胜率仍接近 0~2%。训练确实显著改善了防守方在新奖励目标下的回报（损失更少、击杀价值更高），但规则胜率（防守成功）在兵力劣势下没有结构性突破；原因是中心保护目标固定 1000 HP 且价值 50，少数防守单位难以在 18~34 个攻击单位集火下同时保护单位、拦截与拖满 180s。若希望以少胜多大量出现，需要进一步调整规则/奖励结构（例如提高中心目标 HP 或降低攻击方集火效率、增强时间奖励权重、并让攻击方也在大战场规则下重新训练作为自洽对手）。相关模型可通过 Web 下拉框选择（需重启服务发现新模型），默认对局保持不变。
+
+### 防守方 RNN 记忆模块（v9）
+
+配置 `model.transformer.rnn.enabled: true` 与 `rnn.team: FRIENDLY` 后，指定阵营（防守方）的实体 Transformer 在池化表示上增加 GRU 记忆单元（隐藏维度 = `d_model`），记忆向量经 `mem_proj` 注入每个查询/键 token 与价值头；对手（攻击方）保持原非 RNN 结构。训练时按回合重置隐藏状态（环境 done 时清零），PPO 更新按整条 rollout 序列做截断 BPTT（`minibatch_size` 表示转移数，序列条数 = `minibatch_size // rollout_steps`）；评估/Web 回放逐步携带隐藏状态并在回合结束时重置。权重加载兼容旧非 RNN 权重（缺记忆参数时按初始化值补充），也支持在未声明 RNN 的配置中加载含记忆权重的检查点自动启用 RNN。对应测试见 `tests/test_rnn_memory.py`。`configs/defender_shaped20_v9_fixed_1m.yaml` 从防守方 v8 热启动，对阵攻击方 v8 训练 1M 步（CUDA 约 22 分钟，752 samples/s）。训练 rollout 胜率从 0.04 持续升至 0.139，末段仍在上升；500 局评估防守方胜率 **0.078**（攻击方 0.922），相比防守方 v8 对同一攻击方的 0.004 明显提升，平均对局 50.5 秒，平均击毁攻击方 10.61 个，超时率 0.060，攻击方全歼防守方机动单位获胜占 0.294。分场景中 `mirror_mixed` 防守方胜率 0.30、`after_losses` 0.18、`random` 0.12、`enemy_advantage` 0.08，其余场景 0.00~0.04。因仍处上升趋势，按约定继续以 `configs/defender_shaped20_v9_fixed_cont_1m.yaml` 从首段权重续训 1M 步；达到 75% 或无明显提升时暂停。Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont_1m.yaml` 续训 1M 步（约 22 分钟，759 samples/s）：rollout 胜率从 0.13 升至 0.22 并维持上行，500 局评估防守方胜率 **0.150**（攻击方 0.850），相比首段 0.078 接近翻倍；平均对局 57.7 秒，平均击毁攻击方 11.94 个，超时率 0.124，攻击方全歼防守方机动单位获胜占 0.306。分场景中 `mirror_mixed` 防守方 0.54、`after_losses` 0.32、`random` 0.20、`tank_vs_tank`/`mirror_tank`/`enemy_advantage` 0.10、`multi_direction` 0.08。训练末段仍在上行，继续以 `configs/defender_shaped20_v9_fixed_cont2_1m.yaml` 续训第二段 1M 步；Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont2_1m.yaml` 续训第二段 1M 步（约 22 分钟，755 samples/s）：rollout 胜率从 0.22 升至 0.27，500 局评估防守方胜率 **0.194**（攻击方 0.806），较续训一段 0.150 继续提升但增幅放缓；平均对局 60.2 秒，平均击毁攻击方 12.54 个，超时率 0.144，攻击方全歼防守方机动单位获胜占 0.300。分场景中 `mirror_mixed` 防守方 0.62、`after_losses` 0.36、`random` 0.26、`enemy_advantage` 0.20、`tank_vs_tank`/`mirror_tank` 0.16、`multi_direction` 0.14。仍处上行趋势，继续以 `configs/defender_shaped20_v9_fixed_cont3_1m.yaml` 续训第三段 1M 步；Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont2_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont3_1m.yaml` 续训第三段 1M 步（约 22 分钟，760 samples/s）：rollout 胜率在 0.25~0.33 波动、末轮 0.29；500 局评估防守方胜率 **0.226**（攻击方 0.774），较二段 0.194 继续提升但增幅降至 +0.032；平均对局 61.0 秒，平均击毁攻击方 12.68 个，超时率 0.160，攻击方全歼防守方机动单位获胜占 0.310。分场景中 `mirror_mixed` 防守方 0.72、`after_losses` 0.34、`enemy_advantage` 0.28、`multi_direction` 0.26、`random` 0.26、`tank_vs_tank`/`mirror_tank` 0.16。增幅持续收窄，再以 `configs/defender_shaped20_v9_fixed_cont4_1m.yaml` 续训第四段 1M 步：若评估较 0.226 提升不足 0.02 或训练停滞则暂停。Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont3_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont4_1m.yaml` 续训第四段 1M 步（约 22 分钟，755 samples/s）：rollout 胜率 0.26~0.34、末轮 0.29；500 局评估防守方胜率 **0.256**（攻击方 0.744），较三段 0.226 提升 +0.030（仍达到 +0.02 续训阈值）；平均对局 61.9 秒，平均击毁攻击方 12.81 个，超时率 0.174，攻击方全歼防守方机动单位获胜占 0.328。分场景中 `mirror_mixed` 防守方 0.78、`after_losses` 0.42、`multi_direction` 0.32、`tank_vs_tank`/`mirror_tank`/`random` 0.28、`enemy_advantage` 0.14。继续以 `configs/defender_shaped20_v9_fixed_cont5_1m.yaml` 续训第五段 1M 步；下一段若较 0.256 提升不足 0.02 或训练停滞则暂停并按计划诊断仿真器。Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont4_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont5_1m.yaml` 续训第五段 1M 步（约 22 分钟，762 samples/s）：rollout 胜率 0.27~0.36、末轮 0.32；500 局评估防守方胜率 **0.276**（攻击方 0.724），较四段 0.256 提升 +0.020（刚好达到 +0.02 续训阈值）；平均对局 62.7 秒，平均击毁攻击方 13.41 个，超时率 0.180，攻击方全歼防守方机动单位获胜占 0.334。分场景中 `mirror_mixed` 防守方 0.78、`enemy_advantage` 0.44、`after_losses` 0.40、`multi_direction` 0.36、`tank_vs_tank`/`mirror_tank` 0.26、`random` 0.16。增幅已收窄至刚好达标，继续以 `configs/defender_shaped20_v9_fixed_cont6_1m.yaml` 续训第六段 1M 步：若较 0.276 提升不足 0.02 或训练停滞则暂停并诊断仿真器。Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont5_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont6_1m.yaml` 续训第六段 1M 步（约 22 分钟，759 samples/s）：rollout 胜率 0.29~0.40、末轮 0.40；500 局评估防守方胜率 **0.356**（攻击方 0.644），较五段 0.276 提升 **+0.080**，明显回升；平均对局 66.0 秒，平均击毁攻击方 13.70 个，超时率 0.232，攻击方全歼防守方机动单位获胜占 0.292。分场景中 `mirror_mixed` 防守方 0.84、`multi_direction` 0.60、`after_losses` 0.48、`tank_vs_tank`/`mirror_tank` 0.38、`enemy_advantage`/`random` 0.34、`friendly_advantage` 0.18。继续以 `configs/defender_shaped20_v9_fixed_cont7_1m.yaml` 续训第七段 1M 步；若较 0.356 提升不足 0.02 或训练停滞则暂停并诊断仿真器。Web 默认防守方切换为 `warning_defender_shaped20_v9_fixed_cont6_1m`。
+
+`configs/defender_shaped20_v9_fixed_cont7_1m.yaml` 续训第七段 1M 步（约 22 分钟，746 samples/s）：rollout 胜率 0.34~0.41、末轮 0.37；500 局评估（seed-base 1000）防守方胜率 **0.302**（攻击方 0.698），较六段 0.356 反降 0.054，未达到 +0.02 续训阈值，**暂停续训**，Web 默认保留表现最好的 `warning_defender_shaped20_v9_fixed_cont6_1m`。在独立评估集 seed-base 2000（每场景 20 局、共 200 局）上，六段防守方胜率 0.320、七段 0.330，差异仅 0.010，说明两模型实际持平，500 局差异主要来自种子方差，防守方对冻结攻击方 v8 已进入平台期（约 0.32~0.36）。
+
+**仿真器诊断结论（平台期排查）**：全部 66 项测试通过，含 CPU/torch 向量化后端一致性、预警圈奖励、保护目标、Web 回放与 RNN 记忆测试；检查观察/动作 mask/奖励塑形各项符号与视角、RNN 隐藏状态在 rollout/评估/重放中的传递与回合重置、回合胜负规则，未发现仿真器实现纰漏；RNN 记忆权重有效（隐藏状态随步变化并影响动作选择）。平台期主要来自规则与对手结构：20 攻 vs 16 守、中心目标 1000 HP、全歼防守方机动单位判攻击方胜，使防守方胜场高度依赖超时/全歼（cont6 防守胜 0.356 中超时 0.232、全歼攻击方 0.124），而 `mixed_aa_vs_air` 与 `artillery_priority` 在所有 RNN 续训段防守胜率均为 0（攻击方 20 单位集火 1000 HP 目标的兵种/数量优势）；此外持续对同一冻结攻击方 v8 反复重置学习率续训已出现过拟合与增量枯竭。后续若要继续提升，建议优先从规则平衡（如双方数量/目标 HP 调整）、观察特征增强（被集火/承伤历史）或交替训练新的攻击方 v9 入手，而不是继续对同一对手盲目续训。
+
+### 攻击方 RNN 与大战场连续迭代（v11 / cont1~cont3）
+
+攻击方 v11 在大战场规则（[-45,45]²、180s 超时、预警圈 24、中心目标 1000 HP、攻 6~20 vs 守 10~16）下继续训练攻击方。`configs/attacker_shaped20_v11_bigmap_500k.yaml` 要点：
+
+- `model.transformer.rnn: {enabled: true, team: ENEMY}`：攻击方启用 GRU 记忆；冻结对手防守方 v11 cont1 的检查点含记忆权重，加载时自动按 RNN 运行（即使配置的 `rnn.team` 是 ENEMY）。
+- 从攻击方 v10 权重热启动（新增 RNN 参数按初始化补充），冻结对手为 `warning_defender_shaped20_v11_bigmap_cont1_500k`。
+- 设备选择：同一配置、256 环境、rollout 64、minibatch 2048、16384 步实测 **CPU 288 samples/s（56.9s）vs CUDA 576 samples/s（28.4s）**，GPU 约快 2 倍，后续使用 `cuda`。
+- 随机兵力独立均匀抽取，理论占比攻方少于/等于/多于守方为 46.7%/6.7%/46.7%；训练日志 `metrics.jsonl` 的 `force_attacker_less/equal/more` 实际统计：首段 14921 局为 44.7%/6.3%/49.0%，cont1 16384 局为 47.5%/5.9%/46.6%，cont2 为 47.0%/5.9%/47.2%，cont3 为 46.7%/5.9%/47.4%。
+
+评估（对防守方 v11 cont1，500 局 = 每场景 50 局，seed-base 4000；`cost_ratio=攻击方代价/防守方损失` 越低越好，`value_exchange_ratio` 为其倒数；`mobile_*` 只统计双方可移动作战单位，不含中心/次级固定目标）：
+
+| 模型 | 攻击方胜率 | 攻击方代价 | 防守方损失 | cost_ratio | 交换比 | 机动代价比 | 机动交换比 | 平均时长 | 平均回报 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 攻击方 v10（无 RNN） | 0.396 | 25.54 | 32.63 | 0.783 | 1.278 | 1.504 | 0.665 | 82.5s | -2.793 |
+| 攻击方 v11 首段 | 0.440 | 25.91 | 40.41 | 0.641 | 1.560 | 1.492 | 0.670 | 51.2s | -0.329 |
+| v11 cont1 | 0.470 | 24.95 | 43.91 | 0.568 | 1.760 | 1.378 | 0.726 | 49.3s | +0.296 |
+| v11 cont2 | 0.482 | 24.13 | 46.26 | 0.522 | 1.917 | 1.268 | 0.789 | 48.8s | +0.727 |
+| **v11 cont3** | **0.502** | **23.50** | **48.90** | **0.481** | **2.080** | **1.205** | **0.830** | 51.8s | **+1.032** |
+
+每轮续训 500k 步（CUDA 约 11~14 分钟），总代价比 0.783→0.641→0.568→0.522→0.481 连续明显下降，因此连续迭代到 cont3；机动代价比也持续下降（1.504→1.205），说明纯单位交换在改善，但到 cont3 仍未到 1（打掉守方 1 点机动单位价值仍损失约 1.21 点）。分兵力条件（v11 cont3）：攻方少于守方时总代价比 1.172→0.894（已转为正交换），攻守相等 0.469，攻方多于守方 0.272；攻击方胜率分别为 0.170/0.567/0.940。所有评估汇总与分场景结果保存在 `runs/warning_attacker_shaped20_v11_bigmap_500k/eval_exchange.json`。
+
+### 动态价值模式（value.dynamic）与攻击方 v12
+
+静态价值表中价值只由单位类型决定，策略观察里也没有 `value` 数值，模型容易记住“类型→优先级”而无法泛化到换单位/改价值。新增动态价值模式（`configs/attacker_shaped20_v12_dynamic_value_500k.yaml`）：
+
+- `value.dynamic: true`：`environment/scenario.py` 在每局生成末尾为每个单位抽取实际价值。配置 `value.mobile_range: [1,8]` 时，**机动单位价值直接从 [1,8] 均匀抽取、与单位类型解耦**（同类型单位可差 8 倍，类型无法预测价值）；固定目标按 `类型 value × U(multiplier_range[0.5,1.5])` 抖动（中心保护目标 25~75 仍为高价值）。实际价值同时用于奖励结算与评估统计（CPU `RewardCalculator` 读取 `unit_died.value`，torch 环境用每单位 `self.value`）。
+- `value.observe: true`（dynamic 时强制）：观察中每个单位追加 1 维归一化价值 `unit.value / value.scale`（v12 用 `scale=10`；机动单位约 0.1~0.8、中心目标约 2.5~7.5）。`scale=50` 时机动单位特征仅 0.01~0.15，实测价值列权重只有 0.04、几乎学不会，因此改为 10。CPU 与 torch 后端一致；旧配置不启用时观察维度不变，旧模型/测试完全兼容。
+- 网络无需改结构：`observation_dims` 自动把 `friendly_dim/enemy_dim` 各加 1（本配置 17→18、14→15），`f_proj/e_proj` 第一层输入宽度自动适配；检查点热启动时 `Policy.load` 在 `f_proj.0/e_proj.0` 权重末尾补零列（新增价值特征初始不影响旧策略输出），训练后再学习该列；检查点元数据新增 `observe_value`。
+- 防守方 v11 cont1 为不含价值特征的冻结对手，加载到 v12 时同样补零列，按原行为运行。
+
+v12 从 v11 cont3 热启动，在动态价值规则下训练 500k 步（CUDA 约 12.5 分钟）。评估对照中基线为 cont3 补零列后的“价值盲”检查点（`runs/warning_attacker_shaped20_v12_dynamic_value_500k/init_model_padded.pt`，价值特征权重全 0、行为与 cont3 相同），v12 与基线使用同一批 500 局、seed-base 4000：
+
+| 评估集（500 局） | 模型 | 攻击方胜率 | 攻击方代价 | 防守方损失 | cost_ratio | 交换比 | 机动代价比 | 平均回报 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 动态价值，机动单位 U(1,8) | 价值盲基线 | 0.502 | 34.62 | 61.83 | 0.560 | 1.786 | 1.070 | +1.214 |
+| 动态价值，机动单位 U(1,8) | **v12** | **0.530** | **33.23** | **64.00** | **0.519** | **1.926** | **0.988** | **+1.563** |
+| 交换后的价值表（坦克6/防空4/飞机3/火炮1.5/步兵0.5，仍动态） | 价值盲基线 | 0.502 | 34.62 | 59.21 | 0.585 | 1.710 | 1.070 | +0.951 |
+| 交换后的价值表（同上） | **v12** | **0.528** | **33.23** | **61.47** | **0.541** | **1.850** | **0.987** | **+1.313** |
+
+- 正常动态价值表下，v12 把总代价比从 0.560 降到 0.519，机动代价比首次降到 **<1（0.988）**，即纯机动单位交换也转为正收益。
+- 把价值表交换后，价值盲基线代价比恶化到 0.585；v12 仍能保持 0.541、机动代价比 0.987，说明行为会随观察到的价值变化而调整，而不是只记住单位类型。
+- 价值特征权重与敏感性：训练后 `f_proj`/`e_proj` 价值列权重范数约为其他列平均范数的 2.3%/2.8%（基线为 0）；将敌方观察中的价值列置零后，有效攻击动作 logit 平均绝对变化 0.055、最优目标改变率 5.4%（基线均为 0）。价值已是因果起作用的输入，但权重仍偏小，策略主要仍依赖单位类型/属性，价值是重要的次级修正信号；继续训练或增大网络容量可进一步加强。
+- 中间版本留档：`runs/warning_attacker_shaped20_v12_dynamic_value_scale50_500k`（scale=50，价值权重过小，cost_ratio 0.479→0.467）；`runs/warning_attacker_shaped20_v12_dynamic_value_scale10_typecorr_500k`（scale=10 但价值仍与类型相关，cost_ratio 0.479→0.442）。最终配置与结果均以 `warning_attacker_shaped20_v12_dynamic_value_500k` 为准，评估明细见 `eval_dynamic.json` 与 `eval_swapped.json`。
+
+### 攻击方 v12 续训（对手切换为防守方 v12 cont4）
+
+防守方 v12 cont4 训练完成后，将攻击方冻结对手切换为 `runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt`，从攻击方 v12 权重续训 500k 步（相同动态价值/RNN/大战场配置）。攻击方视角、500 局、seed-base 4000：
+
+| 模型 | 攻击方胜率 | 攻击方损失 | 防守方损失 | **攻击方代价比**（攻损/守损，越低越好） | 交换比（倒数） | 攻击方机动代价比 | 平均攻击回报 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 攻击方 v12（基线，对防守方 cont4） | 0.440 | 38.53 | 55.63 | 0.693 | 1.444 | 1.314 | +0.101 |
+| 攻击方 v12 cont1 | 0.454 | 37.48 | 58.00 | 0.646 | 1.548 | 1.221 | +0.454 |
+| **攻击方 v12 cont2（采用）** | **0.468** | **37.43** | **58.95** | **0.635** | **1.575** | **1.179** | **+0.603** |
+
+- cont1 攻击方代价比 0.693→0.646（下降 0.047，约 -6.8%），攻击方胜率 0.440→0.454，机动代价比 1.314→1.221，属明显优化，继续续训 cont2。
+- cont2 代价比进一步降到 0.635（较 cont1 再降 0.011，约 -1.7%），胜率升至 0.468、机动代价比 1.179；增量低于 0.02 的明显优化阈值，按约定停止继续迭代，以 cont2 作为最终攻击方。评估明细见 `runs/warning_attacker_shaped20_v12_dynamic_value_cont1_500k/eval_dynamic.json`。
+
+### 攻击方 v13（提高次要目标价值：secondary_target 5→15）
+
+针对攻击方在次要目标较远时基本不绕路的现象，`configs/attacker_shaped20_v13_secondary15_500k.yaml` 将 `unit_types.secondary_target.value` 从 5 提高到 15（动态价值范围 7.5~22.5，中心保护目标仍为 25~75，约 3.3 倍差距），从 v12 cont2 热启动续训 500k 步，冻结对手仍为防守方 v12 cont4。同一动态价值规则下（次要目标=15）、500 局、seed-base 4000：
+
+| 模型 | 攻击方胜率 | 攻击方损失 | 防守方损失 | 攻击方代价比 | 机动代价比 | 平均时长 | 平均攻击回报 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| v12 cont2（旧模型，次要目标=15 推理） | 0.466 | 37.72 | 71.52 | 0.527 | 1.210 | 47.0 | +1.849 |
+| **v13（次要目标=15 重训）** | **0.478** | **37.45** | **75.71** | **0.495** | **1.185** | **50.1** | **+2.187** |
+
+- 30 局轨迹抽样（mirror_mixed + multi_direction，seed 6000~6014）：v12 cont2 次要目标摧毁 37/82、瞄准步占比 7.85%；v13 摧毁 44/82、瞄准步占比 8.53%，同时中心保护对象平均剩余血量更低（0.52 vs 0.58）。
+- 提高价值并重训后攻击方确实更愿意打次要目标，代价比再降 0.032（约 -6.1%）、胜率略升，但平均时长增加约 3 秒；攻击主目标仍是绝对优先。评估明细见 `runs/warning_attacker_shaped20_v13_secondary15_500k/eval_dynamic.json`。
+
+### 新战场几何（预警 20 / 防御 15 / 次要目标 8~13）+ 新几何对称训练
+
+战场几何调整为 `warning_radius=20`、`defend_radius=15`、`secondary_target_radius_range=[8,13]`（所有次要目标落在防御圈内），同步更新 `configs/web_rules_20.yaml` 与 v13/v14 训练配置，并重新训练双方（次要目标价值 15）：
+
+- 防守方 v13（新几何，从 v12 cont4 热启动，对手攻击方 v13）：500 局下对攻击方 v13，防守方胜率 0.446→0.486，防守方代价比 2.396→2.272，机动代价比 1.033→0.992。
+- 攻击方 v14（新几何，从 v13 热启动，对手防守方 v13）：500 局下对防守方 v13：
+
+| 模型 | 攻击方胜率 | 攻击方代价比 | 机动代价比 | 平均攻击回报 |
+|---|---:|---:|---:|---:|
+| v13（旧几何，按新规则推理） | 0.514 | 0.440 | 1.008 | +2.584 |
+| **v14（新几何重训）** | **0.568** | **0.393** | **0.956** | **+3.421** |
+
+新几何下 v14 攻击方代价比再降 0.047（约 -10.7%），胜率提升 5.4 个百分点，机动代价比首次低于 1。评估明细见 `runs/warning_attacker_shaped20_v14_geometry_secondary15_500k/eval_dynamic.json` 与 `runs/warning_defender_shaped20_v13_secondary15_500k/eval_dynamic.json`。
+
+### 攻击方高智能升级（v15：协调观察 + 奖励重塑 + 对手池）
+
+`configs/attacker_shaped20_v15_league_reward_1m.yaml` 从攻击方 v14 热启动（旧的观察输入列自动补零），训练 1M 步，主要升级：
+
+- **协调/距离观察**（`observation.coordination: true`，observation schema v2）：己方单位追加“当前目标在敌方槽位中的归一化位置”；敌方单位追加“被多少己方单位同时瞄准（重叠目标数，4 个封顶）”与“到最近己方机动单位的归一化距离”。观察维度：己方 18→19、敌方 15→17。
+- **奖励重塑**：终局胜负 ±50（归一化后约 ±5）、价值加权伤害塑形 `damage_value_weight=0.5`（按目标价值/最大HP 折算有效伤害）、溢出伤害惩罚 `overkill_penalty=0.02`（同时结算超出剩余血量的无效集火扣分）。
+- **对手池**：每局随机从防守方 v13（新几何）与 v12 cont4（旧几何）中抽取冻结对手，减少对单一对手的过拟合（`training.opponent_models`）。
+
+评估为 500 局、seed-base 4000，对手为防守方 v13，双方均在新规则配置下运行（v14 新增观察列补零、v15 使用完整协调特征）：
+
+| 模型 | 攻击方胜率 | 攻击方代价比 | 机动代价比 | 平均攻击回报 |
+|---|---:|---:|---:|---:|
+| v14 | 0.568 | 0.393 | 0.956 | +8.207 |
+| v15（协调观察+奖励+对手池，1M） | 0.594 | 0.344 | 0.905 | +9.860 |
+| **v15 cont1（续训 500k，最终采用）** | **0.604** | **0.337** | **0.887** | **+10.150** |
+
+v15 相比 v14 攻击方代价比降 0.049（约 -12.4%），胜率提升 2.6 个百分点，机动代价比 0.956→0.905；攻方少于守方时代价比 0.661→0.583，攻守相等时胜率 0.867→1.000。cont1 续训 500k 后代价比再降 0.007（低于 0.02 继续阈值），但胜率、机动代价比与回报均略有改善且无明显回退，按约定停止迭代并采用 cont1 作为最终攻击方。评估明细见 `runs/warning_attacker_shaped20_v15_league_reward_1m/eval_dynamic.json` 与 `runs/warning_attacker_shaped20_v15_cont1_league_reward_500k/eval_dynamic.json`。
+
+### 防守方动态价值迭代（v12 / cont1~cont4）
+
+与攻击方 v12 对称，`configs/defender_shaped20_v12_dynamic_value_500k.yaml` 在大战场规则下为防守方启用动态价值与 RNN：机动单位价值 U(1,8) 与类型解耦、固定目标 base×U(0.5,1.5)、观察追加 `value/10`（观察维度同样 17→18、14→15，旧检查点补零列热启动）；从防守方 v11 cont1 热启动，冻结对手为攻击方 v12（动态价值 + RNN，加载到新配置时价值特征列补零、按原行为运行），CUDA 训练 500k 步约 12.8 分钟。随机兵力仍覆盖攻方少于/等于/多于守方（首段 16362 局实际占比 47.2%/5.9%/46.9%，cont1 16642 局为 47.7%/6.0%/46.4%）。
+
+评估为防守方视角、500 局、seed-base 4000，对手冻结为攻击方 v12；基线为防守方 v11 cont1 补零列后的“价值盲”检查点（行为与原 v11 cont1 相同）：
+
+| 模型 | 防守方胜率 | 防守方损失 | 攻击方损失 | **防守方代价比**（守损/攻损，越低越好） | 防守方交换比（倒数） | 防守方机动代价比 | 平均防守回报 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 价值盲基线（v11 cont1 补零列） | 0.470 | 64.00 | 33.23 | 1.926 | 0.519 | 1.012 | -2.718 |
+| 防守方 v12 首段 | 0.526 | 61.44 | 35.50 | 1.731 | 0.578 | 0.933 | -2.009 |
+| 防守方 v12 cont1 | 0.536 | 58.96 | 36.57 | 1.612 | 0.620 | 0.852 | -1.605 |
+| 防守方 v12 cont2 | 0.560 | 56.66 | 37.32 | 1.518 | 0.659 | 0.804 | -1.326 |
+| 防守方 v12 cont3 | 0.562 | 55.68 | 38.64 | 1.441 | 0.694 | 0.765 | -1.019 |
+| **防守方 v12 cont4（采用）** | **0.560** | **55.63** | **38.53** | **1.444** | **0.693** | **0.761** | **-1.003** |
+
+- 首段防守方代价比 1.926→1.731（约 -10%），cont1 再降到 1.612（-6.9%），cont2 降到 1.518（-5.8%），cont3 降到 1.441（-5.1%）；cont4 为 1.444，与 cont3 基本持平（+0.003，增量远小于 0.02），按约定停止继续迭代，以 cont4 作为最终防守方（机动代价比 0.761 略优于 cont3）。
+- 分兵力条件（cont3）：攻方少于守方时防守胜率 0.863、防守方代价比 0.800；攻守相等 0.567 / 1.287；攻方多于守方 0.155 / 2.334。防守方在兵力劣势时仍难守住高价值中心目标，但相比基线（攻方多于守方防守胜率 0.050、防守方代价比 3.283）已有改善。
+- 评估汇总与分场景明细保存在 `runs/warning_defender_shaped20_v12_dynamic_value_500k/eval_dynamic.json`。
+
 ### 模拟对局 Web 服务
 
 用浏览器选择攻击方模型、防守方模型、场景与种子，直接模拟一局并播放（CPU 推理，确定性结果，同一输入可复现）：
@@ -233,7 +464,7 @@ python3 evaluation/replay_web.py --host 127.0.0.1 --port 8765
 # 打开 http://127.0.0.1:8765/
 ```
 
-默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 1000 HP / 防守方 16 单位、攻击方 20 单位 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20，攻击方固定从东侧弧线出生），默认对局为 `warning_attacker_shaped20_v7_fixed_500k` vs `warning_defender_shaped20_v7_1m`，可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速；单位圆形以阵营色填充，外圈边框按兵种着色（`tank` 黄、`anti_air` 青、`infantry` 绿、`artillery` 紫、`aircraft` 橙）。
+默认规则配置为 `configs/web_rules_20.yaml`（中心保护对象 500 HP / 防守方 16 单位、攻击方 20 单位 / 预警圈 20、防御圈 15、次级目标半径范围 8~13 均落在防御圈内 / 全歼防守方也判攻击方胜 / 超时判防守胜 / 突破不判负，单位上限 20，攻击方固定从东侧弧线出生），默认对局为 `warning_attacker_shaped20_v15_cont1_league_reward_500k` vs `warning_defender_shaped20_v13_secondary15_500k`（各模型仍按同目录 `config.yaml` 自动合并价值/动态价值、观察协调特征与网络架构配置：`value`、`unit_types.*.value`、`model`、`observation.coordination`，旧模型无对应特征时由 `Policy.load` 补零列兼容；新的动态价值/协调观察检查点因此可直接在 Web 统一 20 单位规则下运行），可用 `--rules-config` 指定其它配置；模型列表自动扫描 `runs/warning_*/model.pt`。页面展示中心保护对象、兵种、血条、目标线、方向箭头、预警/防御圈与事件日志，支持播放/暂停/步进/倍速；单位圆形以阵营色填充，外圈边框按兵种着色（`tank` 黄、`anti_air` 青、`infantry` 绿、`artillery` 紫、`aircraft` 橙）。
 
 页面新增「防守方数量 / 攻击方数量」输入框：留空沿用场景默认编制，填写 `1~20` 会覆盖双方机动单位数量（固定预设按原兵种顺序截断或轮转重复，`random` 按新数量重新随机兵种），中心保护对象不计入数量。对应接口为 `GET /api/simulate?attacker=...&defender=...&scenario=...&seed=...&defender_count=4&attacker_count=6`；`/api/options` 返回 `max_units` 上限。
 
@@ -282,6 +513,22 @@ awacs-training/
 ├── configs/attacker_shaped20_300k.yaml # 20 单位微调攻击方 v3（槽位 26，20 机动 + 中心/次级保护对象）
 ├── configs/attacker_shaped20_v4_500k.yaml # 1000 HP 规则攻击方 v4（20 对 20，500k 步）
 ├── configs/attacker_shaped20_v5_500k.yaml # 20 对 16 + 全歼防守方判胜的攻击方 v5（对防守方 v4）
+├── configs/attacker_shaped20_v7_fixed_500k.yaml # 固定单侧出生攻击方 v7（对防守方 v7）
+├── configs/attacker_shaped20_v8_fixed_500k.yaml # 固定单侧出生攻击方 v8（对防守方 v8）
+├── configs/attacker_shaped20_v9_fixed_500k.yaml # 攻击方 v9：新增 attacker_outside_warning 抑制贴边畏战（对防守方 v9 cont6）
+├── configs/attacker_shaped20_v10_value_random_500k.yaml # 攻击方 v10：价值型奖励 + 随机兵力（对防守方 v9 cont6）
+├── configs/defender_shaped20_v10_value_random_500k.yaml # 防守方 v10：价值型奖励 + 随机兵力 + RNN（对攻击方 v10）
+├── configs/defender_shaped20_v11_bigmap_500k.yaml # 防守方 v11：大战场 [-45,45]² + 180s 超时（对攻击方 v10）
+├── configs/defender_shaped20_v11_bigmap_cont1_500k.yaml # 防守方 v11 大战场续训一段
+├── configs/defender_shaped20_v8_fixed_1m.yaml # 固定单侧出生防守方 v8（对攻击方 v7）
+├── configs/defender_shaped20_v9_fixed_1m.yaml # 防守方 v9：RNN 记忆模块（对攻击方 v8）
+├── configs/defender_shaped20_v9_fixed_cont_1m.yaml # 防守方 v9 续训 1M（从首段权重继续）
+├── configs/defender_shaped20_v9_fixed_cont2_1m.yaml # 防守方 v9 第二段续训 1M
+├── configs/defender_shaped20_v9_fixed_cont3_1m.yaml # 防守方 v9 第三段续训 1M
+├── configs/defender_shaped20_v9_fixed_cont4_1m.yaml # 防守方 v9 第四段续训 1M
+├── configs/defender_shaped20_v9_fixed_cont5_1m.yaml # 防守方 v9 第五段续训 1M
+├── configs/defender_shaped20_v9_fixed_cont6_1m.yaml # 防守方 v9 第六段续训 1M
+├── configs/defender_shaped20_v9_fixed_cont7_1m.yaml # 防守方 v9 第七段续训 1M
 ├── configs/defender_shaped20_300k.yaml # 20 单位微调防守方
 ├── configs/web_rules_20.yaml # Web 规则配置：20 单位上限
 ├── tests/

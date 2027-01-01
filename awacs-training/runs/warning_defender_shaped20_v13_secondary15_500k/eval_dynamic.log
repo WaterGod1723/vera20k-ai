@@ -1,0 +1,12 @@
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+== defender v12 cont4 @ new geometry/sec15 ==
+overall            n= 500 def_win=0.446 att_win=0.554 timeout=0.000 def_cost= 80.69 att_cost= 33.68 def_cost_ratio=2.396 def_exch=0.417 def_mob=34.78 att_mob=33.68 def_mob_ratio=1.033 time=50.4 def_ret=-3.665
+attacker_less      n= 270 def_win=0.752 att_win=0.248 timeout=0.000 def_cost= 51.72 att_cost= 35.66 def_cost_ratio=1.451 def_exch=0.689 def_mob=26.13 att_mob=35.66 def_mob_ratio=0.733 time=49.1 def_ret=-0.679
+attacker_equal     n=  30 def_win=0.233 att_win=0.767 timeout=0.000 def_cost=101.94 att_cost= 38.21 def_cost_ratio=2.668 def_exch=0.375 def_mob=48.02 att_mob=38.21 def_mob_ratio=1.257 time=58.9 def_ret=-5.252
+attacker_more      n= 200 def_win=0.065 att_win=0.935 timeout=0.000 def_cost=116.61 att_cost= 30.33 def_cost_ratio=3.844 def_exch=0.260 def_mob=44.47 att_mob=30.33 def_mob_ratio=1.466 time=50.9 def_ret=-7.458
+== defender v13 new geometry/sec15 ==
+overall            n= 500 def_win=0.486 att_win=0.514 timeout=0.006 def_cost= 78.62 att_cost= 34.60 def_cost_ratio=2.272 def_exch=0.440 def_mob=34.33 att_mob=34.60 def_mob_ratio=0.992 time=51.8 def_ret=-3.267
+attacker_less      n= 270 def_win=0.770 att_win=0.230 timeout=0.011 def_cost= 50.42 att_cost= 36.02 def_cost_ratio=1.400 def_exch=0.715 def_mob=25.74 att_mob=36.02 def_mob_ratio=0.715 time=50.0 def_ret=-0.413
+attacker_equal     n=  30 def_win=0.267 att_win=0.733 timeout=0.000 def_cost=104.24 att_cost= 40.56 def_cost_ratio=2.570 def_exch=0.389 def_mob=47.12 att_mob=40.56 def_mob_ratio=1.162 time=62.0 def_ret=-5.241
+attacker_more      n= 200 def_win=0.135 att_win=0.865 timeout=0.000 def_cost=112.86 att_cost= 31.78 def_cost_ratio=3.551 def_exch=0.282 def_mob=44.00 att_mob=31.78 def_mob_ratio=1.384 time=52.7 def_ret=-6.824

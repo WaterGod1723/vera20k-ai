@@ -1,0 +1,16 @@
+config=configs/defender_shaped20_v13_secondary15_500k.yaml hash=372dbd1dd3f31e2a policy=transformer steps=500000 out=E:\code\python\vera20k-ai\awacs-training\runs/warning_defender_shaped20_v13_secondary15_500k
+[backend=torch] device=cuda dtype=float32 num_envs=256
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+  warnings.warn(
+[torch_trainer] loaded init model: runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt (steps=None)
+[torch_trainer] policy_team=FRIENDLY use_rnn=True directions=True
+[torch_trainer] opponent_team=ENEMY use_rnn=True
+[torch_trainer] controlled_team=FRIENDLY opponent=runs/warning_attacker_shaped20_v13_secondary15_500k/model.pt deterministic=True directions=True
+[torch iter   1/30] steps= 16384 return= -4.493 win=0.40 eps=521 force[</=/>]=245/22/254 pi=0.0448 vf=1.0991 ent=3.188 546 samples/s (30.0s)
+[torch iter   5/30] steps= 81920 return= -4.228 win=0.43 eps=527 force[</=/>]=260/31/236 pi=0.0088 vf=0.9269 ent=3.426 617 samples/s (132.8s)
+[torch iter  10/30] steps=163840 return= -3.902 win=0.45 eps=521 force[</=/>]=264/22/235 pi=0.0014 vf=0.8826 ent=3.332 669 samples/s (244.8s)
+[torch iter  15/30] steps=245760 return= -4.533 win=0.40 eps=515 force[</=/>]=225/35/255 pi=-0.0019 vf=0.9818 ent=3.156 580 samples/s (423.5s)
+[torch iter  20/30] steps=327680 return= -4.479 win=0.42 eps=515 force[</=/>]=246/31/238 pi=-0.0025 vf=0.9484 ent=3.386 467 samples/s (701.8s)
+[torch iter  25/30] steps=409600 return= -4.222 win=0.41 eps=526 force[</=/>]=226/39/261 pi=-0.0034 vf=0.8386 ent=3.274 417 samples/s (981.4s)
+[torch iter  30/30] steps=491520 return= -4.108 win=0.42 eps=518 force[</=/>]=254/26/238 pi=-0.0043 vf=0.9490 ent=3.188 389 samples/s (1263.3s)
+done: {"iterations": 30, "steps_per_iter": 16384, "total_timesteps": 491520, "elapsed_sec": 1263.32, "samples_per_sec": 389.1, "config_hash": "372dbd1dd3f31e2a"}

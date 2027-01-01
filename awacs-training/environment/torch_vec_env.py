@@ -19,7 +19,7 @@ import torch
 
 from .action import move_directions
 from .config import deep_get, resolve_warning_radius
-from .observation import observation_dims, select_slots
+from .observation import coordination_feature_enabled, observation_dims, select_slots, value_feature_enabled
 from .scenario import generate_scenario
 from .units import Category, Domain, Team, parse_unit_types
 
@@ -133,6 +133,12 @@ class TorchBattlefieldEnv:
 
         # 模板张量
         self.tpl_threat = torch.tensor([self.specs[n].threat for n in self.type_names], dtype=self.dtype, device=self.device)
+        # 单位价值（击毁奖励/己方损失代价使用）；未配置 value 时回退为 threat。
+        # 静态模式下每单位价值=类型价值；动态价值模式下由 scenario 逐单位采样并写入 self.value。
+        self.tpl_value = torch.tensor([self.specs[n].value for n in self.type_names], dtype=self.dtype, device=self.device)
+        self.use_value_obs = value_feature_enabled(cfg)
+        self.use_coord_obs = coordination_feature_enabled(cfg)
+        self.vs = max(1e-6, float(deep_get(cfg, "value.scale", 50.0)))
         self.tpl_att_ground = torch.tensor(
             [Domain.GROUND in self.specs[n].attackable_domains for n in self.type_names], dtype=torch.bool, device=self.device
         )
@@ -160,6 +166,7 @@ class TorchBattlefieldEnv:
         z = lambda *shape: torch.zeros(self.B, *shape, dtype=self.dtype, device=self.device)
         self.exists = torch.zeros(self.B, self.N, dtype=torch.bool, device=self.device)
         self.type_idx = torch.zeros(self.B, self.N, dtype=torch.long, device=self.device)
+        self.value = z(self.N)  # 每单位本局实际价值（静态=类型 value，动态=每局采样）
         self.x = z(self.N)
         self.y = z(self.N)
         self.hp = z(self.N)
@@ -203,6 +210,11 @@ class TorchBattlefieldEnv:
         self.terminal_reason = torch.full((self.B,), TERM_NONE, dtype=torch.long, device=self.device)
         self.init_friendly = torch.zeros(self.B, dtype=torch.long, device=self.device)
         self.init_enemy = torch.zeros(self.B, dtype=torch.long, device=self.device)
+        # 回合累计损失价值（评估“小代价换高价值”用，回合重置时清零）
+        self.ep_friendly_value_lost = torch.zeros(self.B, dtype=self.dtype, device=self.device)
+        self.ep_enemy_value_lost = torch.zeros(self.B, dtype=self.dtype, device=self.device)
+        self.ep_friendly_mobile_value_lost = torch.zeros(self.B, dtype=self.dtype, device=self.device)
+        self.ep_enemy_mobile_value_lost = torch.zeros(self.B, dtype=self.dtype, device=self.device)
 
         # 观察槽位映射（用于动作解码）
         self.f_map = torch.zeros(self.B, self.F, dtype=torch.long, device=self.device)
@@ -242,6 +254,7 @@ class TorchBattlefieldEnv:
         exists = np.zeros((K, self.N), dtype=bool)
         type_idx = np.zeros((K, self.N), dtype=np.int64)
         npf = np.float64 if self.dtype == torch.float64 else np.float32
+        value = np.zeros((K, self.N), npf)
         x = np.zeros((K, self.N), npf)
         y = np.zeros((K, self.N), npf)
         hp = np.zeros((K, self.N), npf)
@@ -282,14 +295,14 @@ class TorchBattlefieldEnv:
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                    is_mobile, is_structure, is_protected, is_secondary,
+                    is_mobile, is_structure, is_protected, is_secondary, value,
                 )
             for j, item in enumerate(enemy):
                 slot = self.F + j
                 self._fill_unit_row(
                     r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                     attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                    is_mobile, is_structure, is_protected, is_secondary,
+                    is_mobile, is_structure, is_protected, is_secondary, value,
                 )
 
         dev = self.device
@@ -297,6 +310,7 @@ class TorchBattlefieldEnv:
         idx = env_idx.to(dev)
         self.exists[idx] = to(exists, torch.bool)
         self.type_idx[idx] = to(type_idx, torch.long)
+        self.value[idx] = to(value, self.dtype)
         self.x[idx] = to(x, self.dtype)
         self.y[idx] = to(y, self.dtype)
         self.hp[idx] = to(hp, self.dtype)
@@ -329,14 +343,19 @@ class TorchBattlefieldEnv:
         self.seeds[idx] = torch.as_tensor(seed_list, dtype=torch.int64, device=dev)
         self.init_friendly[idx] = torch.as_tensor(init_f, dtype=torch.long, device=dev)
         self.init_enemy[idx] = torch.as_tensor(init_e, dtype=torch.long, device=dev)
+        self.ep_friendly_value_lost[idx] = 0.0
+        self.ep_enemy_value_lost[idx] = 0.0
+        self.ep_friendly_mobile_value_lost[idx] = 0.0
+        self.ep_enemy_mobile_value_lost[idx] = 0.0
 
     def _fill_unit_row(self, r, slot, item, exists, type_idx, x, y, hp, max_hp, speed, attack_range, damage,
                        attack_cooldown, att_ground, att_air, domain_air, area_state, inside_since, fire_on_move,
-                       is_mobile, is_structure, is_protected, is_secondary):
+                       is_mobile, is_structure, is_protected, is_secondary, value):
         spec = self.specs[item["type"]]
         ti = self.type_to_idx[item["type"]]
         exists[r, slot] = True
         type_idx[r, slot] = ti
+        value[r, slot] = float(item.get("value", spec.value))
         x[r, slot] = item["x"]
         y[r, slot] = item["y"]
         mhp = spec.max_hp * float(item.get("hp_scale", 1.0))
@@ -550,7 +569,11 @@ class TorchBattlefieldEnv:
         obs_idx = self.type_to_obs_idx[self.type_idx]
         onehot = torch.nn.functional.one_hot(obs_idx.clamp(min=0), num_classes=T).float()
         onehot = onehot * (obs_idx >= 0).unsqueeze(-1).float()
-        f_raw = torch.cat([base_f, onehot], dim=-1)
+        value_norm = (self.value / self.vs).unsqueeze(-1)
+        if self.use_value_obs:
+            f_raw = torch.cat([base_f, onehot, value_norm], dim=-1)
+        else:
+            f_raw = torch.cat([base_f, onehot], dim=-1)
 
         is_structure = self.is_structure.to(self.dtype)
         base_e = torch.stack(
@@ -567,12 +590,40 @@ class TorchBattlefieldEnv:
             ],
             dim=-1,
         )
-        e_raw = torch.cat([base_e, onehot], dim=-1)
+        e_raw = torch.cat([base_e, onehot, value_norm], dim=-1) if self.use_value_obs else torch.cat([base_e, onehot], dim=-1)
 
-        own_gather = torch.gather(f_raw, 1, own_map.unsqueeze(-1).expand(B, own_cap, Df))
+        own_gather = torch.gather(f_raw, 1, own_map.unsqueeze(-1).expand(B, own_cap, f_raw.shape[-1]))
         own_feat = torch.where(own_mask.unsqueeze(-1), own_gather, torch.zeros_like(own_gather))
-        opp_gather = torch.gather(e_raw, 1, opp_map.unsqueeze(-1).expand(B, opp_cap, De))
+        opp_gather = torch.gather(e_raw, 1, opp_map.unsqueeze(-1).expand(B, opp_cap, e_raw.shape[-1]))
         opp_feat = torch.where(opp_mask.unsqueeze(-1), opp_gather, torch.zeros_like(opp_gather))
+        if self.use_coord_obs:
+            # 己方：当前目标在对方观察槽位中的归一化位置（0=无目标）
+            cur_own = torch.gather(self.current, 1, own_map)
+            pos_src = ((torch.arange(opp_cap, device=dev, dtype=self.dtype) + 1.0) / float(opp_cap + 1)).unsqueeze(0).expand(B, opp_cap)
+            slot_tgt_pos = torch.zeros(B, N, dtype=self.dtype, device=dev)
+            slot_tgt_pos.scatter_(1, opp_map, pos_src * opp_mask.to(self.dtype))
+            target_slot = torch.gather(slot_tgt_pos, 1, cur_own.clamp(min=0))
+            has_tgt_own = own_mask & (cur_own >= 0)
+            target_slot = torch.where(has_tgt_own, target_slot, torch.zeros_like(target_slot))
+            own_feat = torch.cat([own_feat, target_slot.unsqueeze(-1)], dim=-1)
+            # 敌方：被多少己方单位同时瞄准（0~1，4 个封顶）
+            own_tgt_valid = has_tgt_own.to(self.dtype)
+            occ = torch.zeros(B, N, dtype=self.dtype, device=dev)
+            occ.scatter_add_(1, cur_own.clamp(min=0), own_tgt_valid)
+            occ_opp = torch.gather(occ, 1, opp_map)
+            occ_feat = torch.clamp(occ_opp / 4.0, max=1.0)
+            # 敌方：到最近己方机动单位的归一化距离（1=预警圈外或己方全灭）
+            ox = torch.gather(self.x, 1, own_map)
+            oy = torch.gather(self.y, 1, own_map)
+            ex = torch.gather(self.x, 1, opp_map)
+            ey = torch.gather(self.y, 1, opp_map)
+            dist2 = (ex.unsqueeze(2) - ox.unsqueeze(1)) ** 2 + (ey.unsqueeze(2) - oy.unsqueeze(1)) ** 2
+            far = torch.full_like(dist2, 1e9)
+            dist2 = torch.where(own_mask.unsqueeze(1), dist2, far)
+            nearest = torch.sqrt(dist2.min(dim=2).values.clamp(min=0.0))
+            nearest_feat = torch.clamp(nearest / max(1e-6, self.warning_radius), max=1.0)
+            opp_feat = torch.cat([opp_feat, occ_feat.unsqueeze(-1), nearest_feat.unsqueeze(-1)], dim=-1)
+            opp_feat = torch.where(opp_mask.unsqueeze(-1), opp_feat, torch.zeros_like(opp_feat))
 
         n_own_alive = own_cnt.float()
         n_opp_all = (opp_alive & self.targetable).sum(dim=1).float()
@@ -839,11 +890,19 @@ class TorchBattlefieldEnv:
         r_win = float(rw.get("win_bonus", 20.0))
         r_lose = float(rw.get("lose_penalty", -20.0))
         r_damage = float(rw.get("damage_dealt", 0.0))
+        r_damage_value = float(rw.get("damage_value_weight", 0.0))
+        r_overkill = float(rw.get("overkill_penalty", 0.0))
         r_direction = float(rw.get("direction_command", 0.0))
         r_enemy_expelled = float(rw.get("enemy_expelled", 0.0))
         r_defender_outside = float(rw.get("defender_outside_defend", 0.0))
         r_attacker_in_warning = float(rw.get("attacker_in_warning", 0.0))
+        r_attacker_outside = float(rw.get("attacker_outside_warning", 0.0))
         r_protect_loss = float(rw.get("protected_target_lost", 0.0))
+        # 价值型奖励：击毁敌方单位价值奖励/己方单位损失代价；时间项按阵营分别计算
+        r_enemy_value = float(rw.get("enemy_value", 0.0))
+        r_own_loss_cost = float(rw.get("own_loss_cost", 0.0))
+        r_defender_time = float(rw.get("defender_time_bonus", 0.0))
+        r_attacker_time = float(rw.get("attacker_time_penalty", 0.0))
         use_norm = bool(rw.get("normalize", True))
         norm_scale = max(1e-6, float(rw.get("normalize_scale", 30.0)))
 
@@ -881,6 +940,8 @@ class TorchBattlefieldEnv:
             tick_reward, tick_break, tick_done, tick_reason = self._tick(
                 active, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage,
                 r_enemy_expelled, r_defender_outside, r_attacker_in_warning, r_protect_loss,
+                r_attacker_outside, r_enemy_value, r_own_loss_cost, r_defender_time, r_attacker_time,
+                r_damage_value, r_overkill,
             )
             reward = reward + tick_reward
             breakthrough_happened |= tick_break
@@ -923,6 +984,12 @@ class TorchBattlefieldEnv:
             ((self.hp / self.max_hp.clamp(min=1e-9)) * self.is_protected.to(self.dtype)).sum(dim=1),
             torch.ones_like(self.t),
         )
+        friendly_val_lost_snapshot = self.ep_friendly_value_lost.clone()
+        enemy_val_lost_snapshot = self.ep_enemy_value_lost.clone()
+        friendly_mobile_val_lost_snapshot = self.ep_friendly_mobile_value_lost.clone()
+        enemy_mobile_val_lost_snapshot = self.ep_enemy_mobile_value_lost.clone()
+        init_friendly_snapshot = self.init_friendly.clone()
+        init_enemy_snapshot = self.init_enemy.clone()
 
         # 未终止的环境：脚本对手在 step 末尾（t = 决策时刻）重新选目标
         if not self.policy_opponent:
@@ -956,9 +1023,16 @@ class TorchBattlefieldEnv:
             "time": time_snapshot,
             "friendly_alive": friendly_alive,
             "enemy_alive": enemy_alive,
+            "init_friendly": init_friendly_snapshot,
+            "init_enemy": init_enemy_snapshot,
             "enemy_killed": enemy_killed,
             "friendly_lost": friendly_lost,
             "protected_hp": prot_hp_snapshot,
+            # 回合结束时双方累计损失价值（friendly=防守方，enemy=攻击方）
+            "friendly_value_lost": friendly_val_lost_snapshot,
+            "enemy_value_lost": enemy_val_lost_snapshot,
+            "friendly_mobile_value_lost": friendly_mobile_val_lost_snapshot,
+            "enemy_mobile_value_lost": enemy_mobile_val_lost_snapshot,
         }
         return obs, reward, done_now, info
 
@@ -966,6 +1040,8 @@ class TorchBattlefieldEnv:
     def _tick(
         self, active: torch.Tensor, r_enemy_kill, r_ht_bonus, r_friendly_loss, r_break, r_time, r_damage=0.0,
         r_enemy_expelled=0.0, r_defender_outside=0.0, r_attacker_in_warning=0.0, r_protect_loss=0.0,
+        r_attacker_outside=0.0, r_enemy_value=0.0, r_own_loss_cost=0.0, r_defender_time=0.0, r_attacker_time=0.0,
+        r_damage_value=0.0, r_overkill=0.0,
     ):
         dev = self.device
         B, F, E, N = self.B, self.F, self.E, self.N
@@ -1163,6 +1239,17 @@ class TorchBattlefieldEnv:
         enemy_w = enemy_slot.expand(B, N)
         died_enemy = died & enemy_w
         died_friendly = died & (~enemy_w)
+        # 回合累计损失价值：敌方（攻击方）损失 / 己方（防守方，含保护目标）损失，另记纯机动单位
+        died_val = self.value * died.to(self.dtype)
+        mobile_f = self.is_mobile.to(self.dtype)
+        self.ep_friendly_value_lost = self.ep_friendly_value_lost + (died_val * died_friendly.to(self.dtype)).sum(dim=1)
+        self.ep_enemy_value_lost = self.ep_enemy_value_lost + (died_val * died_enemy.to(self.dtype)).sum(dim=1)
+        self.ep_friendly_mobile_value_lost = self.ep_friendly_mobile_value_lost + (
+            died_val * died_friendly.to(self.dtype) * mobile_f
+        ).sum(dim=1)
+        self.ep_enemy_mobile_value_lost = self.ep_enemy_mobile_value_lost + (
+            died_val * died_enemy.to(self.dtype) * mobile_f
+        ).sum(dim=1)
         if self.controlled_enemy:
             # 攻击方视角：击毁防守方得正分，己方（敌方单位）损失得负分
             high_kill = died_friendly & (thr_after >= self.high_threat_threshold)
@@ -1174,6 +1261,16 @@ class TorchBattlefieldEnv:
             tick_reward = r_enemy_kill * died_enemy.float().sum(dim=1)
             tick_reward = tick_reward + r_ht_bonus * high_kill.float().sum(dim=1)
             tick_reward = tick_reward + r_friendly_loss * died_friendly.float().sum(dim=1)
+        if r_enemy_value != 0.0 or r_own_loss_cost != 0.0:
+            # 价值型奖励（按视角）：击毁敌方单位得敌方价值分，己方单位损失扣己方价值代价
+            friendly_w = ~enemy_w
+            if self.controlled_enemy:
+                foe_val = (died_val * (died & friendly_w).to(self.dtype)).sum(dim=1)
+                own_val = (died_val * died_enemy.to(self.dtype)).sum(dim=1)
+            else:
+                foe_val = (died_val * died_enemy.to(self.dtype)).sum(dim=1)
+                own_val = (died_val * (died & friendly_w).to(self.dtype)).sum(dim=1)
+            tick_reward = tick_reward + r_enemy_value * foe_val - r_own_loss_cost * own_val
         if r_damage != 0.0:
             # 行动方造成的有效伤害（dealt 已按目标剩余血量截断，溢出伤害不计）
             if self.controlled_enemy:
@@ -1181,6 +1278,21 @@ class TorchBattlefieldEnv:
             else:
                 own_dealt = dealt[:, self.friendly_slot, :].sum(dim=(1, 2))
             tick_reward = tick_reward + r_damage * own_dealt
+        if r_damage_value != 0.0:
+            # 价值加权伤害塑形：按目标 价值/最大HP 折算每点有效伤害，满血击毁累计等于目标价值
+            tgt_val_per_hp = (self.value / self.max_hp.clamp(min=1e-9)).unsqueeze(1)
+            own_rows = self.enemy_slot if self.controlled_enemy else self.friendly_slot
+            own_dealt_value = (dealt[:, own_rows, :] * tgt_val_per_hp).sum(dim=(1, 2))
+            tick_reward = tick_reward + r_damage_value * own_dealt_value
+        if r_overkill != 0.0:
+            # 同时结算中超出目标剩余血量的溢出伤害惩罚，鼓励避免过量集火
+            a_total = A.sum(dim=1)  # (B, N) 目标槽位收到的总伤害
+            overkill_pts = (a_total - hp_before).clamp(min=0.0)
+            if self.controlled_enemy:
+                own_overkill = (overkill_pts * (~enemy_w).to(self.dtype)).sum(dim=1)
+            else:
+                own_overkill = (overkill_pts * enemy_w.to(self.dtype)).sum(dim=1)
+            tick_reward = tick_reward - r_overkill * own_overkill
         if r_protect_loss != 0.0 and self.has_secondary:
             died_secondary = (died & self.is_secondary & (~enemy_w)).float().sum(dim=1)
             if self.controlled_enemy:
@@ -1188,6 +1300,12 @@ class TorchBattlefieldEnv:
             else:
                 tick_reward = tick_reward + r_protect_loss * died_secondary
         tick_reward = tick_reward + r_time * self.dt * act.float()
+        if r_defender_time != 0.0 or r_attacker_time != 0.0:
+            # 防守方按防守时间获得奖励；攻击方按攻击时间被扣分
+            if self.controlled_enemy:
+                tick_reward = tick_reward - r_attacker_time * self.dt * act.float()
+            else:
+                tick_reward = tick_reward + r_defender_time * self.dt * act.float()
 
         # 6) 区域归属与事件
         alive2 = self.alive
@@ -1210,9 +1328,10 @@ class TorchBattlefieldEnv:
         self.inside_since = torch.where(alive2 & act2, inside_since_new, self.inside_since)
 
         # 预警圈交互塑形：按行动方视角（controlled_enemy 表示控制攻击方）
-        if r_enemy_expelled != 0.0 or r_attacker_in_warning != 0.0 or r_defender_outside != 0.0:
+        if r_enemy_expelled != 0.0 or r_attacker_in_warning != 0.0 or r_defender_outside != 0.0 or r_attacker_outside != 0.0:
             friendly_w = ~enemy_w
             enemy_inside = (alive2 & enemy_w & inside & act2).float().sum(dim=1)
+            enemy_outside = (alive2 & enemy_w & (~inside) & act2).float().sum(dim=1)
             left_enemy = (alive2 & enemy_w & left & act2).float().sum(dim=1)
             outside_defend = (
                 alive2 & friendly_w & self.is_mobile & act2
@@ -1221,10 +1340,12 @@ class TorchBattlefieldEnv:
             if self.controlled_enemy:
                 tick_reward = tick_reward - r_enemy_expelled * left_enemy
                 tick_reward = tick_reward + r_attacker_in_warning * enemy_inside * self.dt
+                tick_reward = tick_reward - r_attacker_outside * enemy_outside * self.dt
                 tick_reward = tick_reward - r_defender_outside * outside_defend * self.dt
             else:
                 tick_reward = tick_reward + r_enemy_expelled * left_enemy
                 tick_reward = tick_reward - r_attacker_in_warning * enemy_inside * self.dt
+                tick_reward = tick_reward + r_attacker_outside * enemy_outside * self.dt
                 tick_reward = tick_reward + r_defender_outside * outside_defend * self.dt
 
         # 突破（敌方进入防守区）：事件仅用于统计；新规则下不再判负，也不逐 tick 扣分

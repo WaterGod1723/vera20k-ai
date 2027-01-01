@@ -1,0 +1,292 @@
+# 攻击方 v11（大战场 90x90 + 180s 超时 + RNN 记忆 + 价值型奖励 + 随机兵力）：
+# 战场 [-45,45]^2、pos_scale=45、预警圈 24、超时 180s，与防守方 v11 大战场规则一致；
+# 兵力随机：防守方 10~16、攻击方 6~20（独立均匀抽取，攻方少于/等于/多于守方均覆盖）；
+# 从攻击方 v10 热启动，新增攻击方 RNN 记忆模块，对手为冻结的防守方 v11 cont1（含 RNN）。
+# cont1：从攻击方 v11 首段权重续训 500k（首段代价比 0.783→0.641，明显优化后继续迭代）。
+# cont2：从 cont1 权重再续训 500k（cont1 代价比 0.641→0.568，仍明显优化，继续迭代）。
+# cont3：从 cont2 权重再续训 500k（cont2 代价比 0.568→0.522，仍明显优化，继续迭代）。
+# v12：动态价值模式（value.dynamic=true）——每局为每个单位独立抽取价值倍率并作为观察特征，
+# 让策略按“价值数值”而非仅按单位类型决策；从静态价值 cont3 热启动（新增价值特征权重补零）。
+# v12 cont1：从攻击方 v12 续训 500k，冻结对手切换为防守方 v12 cont4（动态价值 + RNN + 大战场）。
+# v12 cont2：从 cont1 续训 500k（cont1 攻击方代价比 0.693→0.646，明显优化，继续）。
+meta:
+  config_version: 1
+  observation_schema_version: 1
+
+simulation:
+  dt: 0.1
+  max_time: 180.0
+  pos_scale: 45.0
+  speed_scale: 3.0
+  range_scale: 10.0
+  damage_scale: 30.0
+  threat_scale: 5.0
+  # 无目标的敌方单位是否自动朝防守中心推进（脚本敌人行为）
+  enemy_advance: true    # 敌方无目标时向中心推进
+  friendly_return_to_defend: true   # 己方无目标时回到防御圈内待命
+
+# 动态价值模式：每个单位本局价值 = 类型 value × U(multiplier_range)，并作为观察特征输入策略；
+# 观察特征为归一化价值 value / scale；scale=10 时机动单位约 0.05~0.75、中心目标 2.5~7.5，
+# 避免 scale=50 时机动单位价值特征仅 0.01~0.15、信号过弱（首轮 scale=50 实测价值列权重仅 0.04）。
+# mobile_range 让机动单位价值独立于类型从 [1,8] 均匀抽取（固定目标仍按 base×[0.5,1.5]），
+# 同类型单位价值可差 8 倍、类型不再能预测价值，迫使策略必须读取价值特征。
+value:
+  dynamic: true
+  observe: true
+  scale: 10.0
+  multiplier_range: [0.5, 1.5]
+  mobile_range: [1.0, 8.0]
+
+battlefield:
+  min_x: -45.0
+  max_x: 45.0
+  min_y: -45.0
+  max_y: 45.0
+
+command_area:
+  center_x: 0.0
+  center_y: 0.0
+  radius: 20.0
+  warning_radius: 24.0
+  defend_radius: 7.0
+  # 中心保护对象：unit_types 中的建筑类型名；留空不生成保护对象（旧规则兼容）
+  protected_target_type: protected_target
+  # 20 单位规则：1000 HP，避免 20 个攻击单位集火瞬间摧毁中心目标
+  defend_target_hp: 1000.0
+  # 预警圈内随机次级被保护固定目标（1~5 个），不影响胜负；丢失时惩罚防守方、奖励攻击方
+  secondary_target_type: secondary_target
+  secondary_target_count_range: [1, 5]
+  secondary_target_radius_range: [8.0, 22.0]
+  # 敌方进入防御圈是否直接判负（突破）；新规则下不算胜利
+  breakthrough_ends_episode: false
+  # 全歼防守方机动单位（中心保护对象仍存活）也判攻击方胜利
+  attacker_wins_on_defender_wipe: true
+  # 超时是否判定为防守方胜利
+  timeout_defender_win: true
+  # 目标可选范围：inside=仅指挥区域内；buffer=区域+target_buffer 缓冲；all=全图
+  target_zone: inside
+  target_buffer: 8.0
+
+decision:
+  decision_interval: 2.0
+  strategic_interval: 10.0
+  switch_cooldown: 3.0
+  event_cooldown: 0.5
+  upgrade_threshold: 1.5
+  high_threat_event_threshold: 4.0
+  trigger_events: [enemy_entered, enemy_high_threat, friendly_died, target_lost]
+
+action:
+  # 20 个机动单位 + 1 个中心保护对象 + 最多 5 个次级保护目标需要 26 个槽位（与防守方 v11 相同）；
+  # torch 向量化环境把保护对象放在己方槽内，双侧策略对手要求 F==E，因此敌方也取 26。
+  max_friendly_slots: 26
+  max_enemy_slots: 26
+  # 方向移动动作（角度：0=+x，逆时针）；目标分配与方向移动互斥
+  move_directions_deg: [0, 45, 90, 135, 180, 225, 270, 315]
+  direction_block_distance: 3.0
+  direction_block_half_width: 1.0
+
+id_ranges:
+  friendly_start: 1
+  enemy_start: 100001
+
+reward:
+  # 旧式固定击杀/阵亡/胜负终局奖励全部关闭，改由单位价值与时间项主导
+  enemy_kill: 0.0
+  high_threat_kill_bonus: 0.0
+  friendly_loss: 0.0
+  breakthrough: 0.0
+  defend_fail: 0.0
+  invalid_command: -1.0
+  invalid_switch: -1.0
+  switch_penalty: -0.5
+  time_penalty_per_second: 0.0
+  win_bonus: 0.0
+  lose_penalty: 0.0
+  # 伤害塑形仅保留极小权重，主要奖励来自击毁价值
+  damage_dealt: 0.005
+  direction_command: -0.2
+  enemy_expelled: 0.0
+  defender_outside_defend: 0.0
+  attacker_in_warning: 0.0
+  attacker_outside_warning: 0.05
+  protected_target_lost: 0.0
+  # 价值型奖励：击毁敌方单位价值 × enemy_value；己方单位损失价值 × own_loss_cost 扣分
+  enemy_value: 1.0
+  own_loss_cost: 1.0
+  # 防守方防守时间正奖励 / 攻击方攻击时间负奖励（按秒）
+  defender_time_bonus: 0.15
+  attacker_time_penalty: 0.2
+  normalize: true
+  normalize_scale: 10.0
+
+scenario:
+  names: [tank_vs_tank, mixed_aa_vs_air, friendly_advantage, enemy_advantage, multi_direction, artillery_priority, after_losses, mirror_tank, mirror_mixed, random]
+  # 随机兵力：防守方 10~16、攻击方 6~20 独立均匀抽取。理论占比：
+  # 攻方少于守方 49/105≈46.7%，相等 7/105≈6.7%，多于守方 49/105≈46.7%。
+  friendly_count_range: [10, 16]
+  enemy_count_range: [6, 20]
+  friendly_range: [10, 16]
+  enemy_range: [6, 20]
+  hp_scale_range: [0.8, 1.2]
+  speed_scale_range: [0.9, 1.1]
+  damage_scale_range: [0.9, 1.1]
+  friendly_spawn_radius: [5.0, 6.5]
+  enemy_distance_range: [34.0, 38.0]
+  enemy_spawn_mode: fixed
+  enemy_spawn_angle_deg: 0.0
+  enemy_spawn_arc_deg: 60.0
+  enemy_spawn_distance: 36.0
+
+training:
+  policy: transformer
+  # 控制阵营：FRIENDLY=训练防守方（默认），ENEMY=训练攻击方（敌方）
+  controlled_team: ENEMY
+  # 冻结对手：防守方 v12 cont4（动态价值 + RNN + 大战场）
+  opponent_model: runs/warning_defender_shaped20_v12_dynamic_value_cont4_500k/model.pt
+  opponent_deterministic: true
+  # 从攻击方 v12 动态价值权重续训（只加载网络参数，优化器重置）
+  init_model: runs/warning_attacker_shaped20_v12_dynamic_value_cont1_500k/model.pt
+  # 模拟后端：cpu=Python 模拟器（默认），torch=PyTorch 张量向量化模拟器
+  sim_backend: torch
+  # 实测（攻击方 RNN + 防守方 RNN、256 环境、2048 minibatch、16384 步）：
+  # CUDA 576 samples/s，CPU 288 samples/s，GPU 约快 2 倍，故使用 cuda
+  device: cuda
+  torch:
+    device: cuda       # 向量化后端设备：cpu | cuda | mps
+    dtype: float32     # float32 | float64（float64 仅 CPU，用于精确对照）
+    compile: false     # 尝试 torch.compile
+    amp: false         # 仅 CUDA，bf16 混合精度
+  total_timesteps: 500000
+  # RNN 更新按整条 rollout 序列（64 步）做截断 BPTT：minibatch_size 为“转移数”，
+  # 序列条数 = minibatch_size // rollout_steps（2048 // 64 = 32 条）
+  num_envs: 256
+  rollout_steps: 64
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_coef: 0.2
+  ent_coef: 0.001
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  lr: 0.0001
+  lr_anneal: true
+  update_epochs: 4
+  minibatch_size: 2048
+  seed: 42
+  log_interval: 5
+  save_interval: 10
+  out_dir: runs/warning_attacker_shaped20_v12_dynamic_value_cont2_500k
+
+model:
+  transformer:
+    d_model: 96
+    n_heads: 4
+    n_layers: 2
+    ff_dim: 192
+    dropout: 0.0
+    # RNN 记忆模块：仅对 team 指定阵营启用（攻击方 ENEMY）；隐藏维度 = d_model
+    rnn:
+      enabled: true
+      team: ENEMY
+  mlp:
+    hidden: 128
+
+unit_types:
+  tank:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 120.0
+    speed: 1.2
+    attack_range: 5.0
+    damage: 15.0
+    attack_cooldown: 1.5
+    attackable_domains: [GROUND]
+    threat: 3.0
+    value: 3.0
+    radius: 0.0
+    fire_on_move: true
+  anti_air:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY]
+    max_hp: 70.0
+    speed: 1.0
+    attack_range: 6.0
+    damage: 20.0
+    attack_cooldown: 1.2
+    attackable_domains: [AIR]
+    threat: 2.0
+    value: 2.0
+    radius: 0.0
+    fire_on_move: true
+  infantry:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 45.0
+    speed: 1.6
+    attack_range: 3.0
+    damage: 6.0
+    attack_cooldown: 0.8
+    attackable_domains: [GROUND]
+    threat: 1.0
+    value: 1.0
+    radius: 0.0
+    fire_on_move: true
+  artillery:
+    domain: GROUND
+    category: MOBILE
+    allowed_teams: [FRIENDLY, ENEMY]
+    max_hp: 60.0
+    speed: 0.7
+    attack_range: 9.0
+    damage: 25.0
+    attack_cooldown: 2.5
+    attackable_domains: [GROUND]
+    threat: 5.0
+    value: 5.0
+    radius: 0.0
+    fire_on_move: false
+  aircraft:
+    domain: AIR
+    category: MOBILE
+    allowed_teams: [ENEMY]
+    max_hp: 80.0
+    speed: 2.5
+    attack_range: 4.0
+    damage: 14.0
+    attack_cooldown: 1.2
+    attackable_domains: [GROUND]
+    threat: 4.0
+    value: 4.0
+    radius: 0.0
+    fire_on_move: true
+  secondary_target:
+    domain: GROUND
+    category: STRUCTURE
+    allowed_teams: [FRIENDLY]
+    max_hp: 100.0
+    speed: 0.0
+    attack_range: 0.0
+    damage: 0.0
+    attack_cooldown: 1.0
+    attackable_domains: []
+    threat: 0.0
+    value: 5.0
+    radius: 0.0
+    fire_on_move: false
+  protected_target:
+    domain: GROUND
+    category: STRUCTURE
+    allowed_teams: [FRIENDLY]
+    max_hp: 100.0
+    speed: 0.0
+    attack_range: 0.0
+    damage: 0.0
+    attack_cooldown: 1.0
+    attackable_domains: []
+    threat: 0.0
+    value: 50.0
+    radius: 0.0
+    fire_on_move: false

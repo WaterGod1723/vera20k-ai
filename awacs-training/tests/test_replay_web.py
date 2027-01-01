@@ -28,7 +28,17 @@ class TestReplayWeb(unittest.TestCase):
         self.assertIn("warning_defender_shaped_1m", deff)
         self.assertIn("warning_defender_shaped_v3_1m", deff)
         self.assertIn("warning_attacker_shaped20_v7_fixed_500k", atk)
+        self.assertIn("warning_attacker_shaped20_v8_fixed_500k", atk)
+        self.assertIn("warning_attacker_shaped20_v9_fixed_500k", atk)
         self.assertIn("warning_defender_shaped20_v7_1m", deff)
+        self.assertIn("warning_defender_shaped20_v8_fixed_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont2_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont3_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont4_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont5_1m", deff)
+        self.assertIn("warning_defender_shaped20_v9_fixed_cont6_1m", deff)
         self.assertTrue(atk.isdisjoint(deff))
 
     def test_record_match_replay_returns_frames_and_result(self):
@@ -117,6 +127,38 @@ class TestReplayWeb(unittest.TestCase):
         self.assertEqual(len(enemy), 20)
         self.assertEqual(data["meta"]["result"]["terminal_reason"], "timeout")
 
+    def test_dynamic_value_models_load_under_web_rules(self):
+        """v12 动态价值检查点应自动合并 value 配置，可在 Web 统一规则下运行。"""
+        cfg = load_config(replay_web.DEFAULT_RULES_CONFIG)
+        cfg["simulation"]["max_time"] = 2.0
+        attacker = os.path.join(
+            ROOT, "runs", "warning_attacker_shaped20_v12_dynamic_value_500k", "model.pt"
+        )
+        defender = os.path.join(
+            ROOT, "runs", "warning_defender_shaped20_v12_dynamic_value_cont4_500k", "model.pt"
+        )
+        data = replay_web.record_match_replay(
+            cfg, attacker, defender, "mirror_mixed", 7, attacker_count=5, defender_count=5
+        )
+        self.assertGreater(len(data["frames"]), 1)
+        self.assertIn(data["meta"]["result"]["terminal_reason"], ("win", "lose", "timeout", "breakthrough"))
+
+    def test_coordination_model_loads_under_web_rules(self):
+        """v15 协调观察检查点应自动启用 coordination 特征，并与旧防守模型配对运行。"""
+        cfg = load_config(replay_web.DEFAULT_RULES_CONFIG)
+        cfg["simulation"]["max_time"] = 2.0
+        attacker = os.path.join(
+            ROOT, "runs", "warning_attacker_shaped20_v15_cont1_league_reward_500k", "model.pt"
+        )
+        defender = os.path.join(
+            ROOT, "runs", "warning_defender_shaped20_v13_secondary15_500k", "model.pt"
+        )
+        data = replay_web.record_match_replay(
+            cfg, attacker, defender, "mirror_mixed", 7, attacker_count=5, defender_count=5
+        )
+        self.assertGreater(len(data["frames"]), 1)
+        self.assertIn(data["meta"]["result"]["terminal_reason"], ("win", "lose", "timeout", "breakthrough"))
+
     def test_http_options_and_page(self):
         httpd = replay_web.build_server("127.0.0.1", 0, "runs", replay_web.DEFAULT_RULES_CONFIG)
         port = httpd.server_address[1]
@@ -133,8 +175,8 @@ class TestReplayWeb(unittest.TestCase):
                 opts = json.loads(resp.read().decode("utf-8"))
             self.assertIn("warning_attacker_objective_500k", [m["id"] for m in opts["attackers"]])
             self.assertIn("mirror_mixed", opts["scenarios"])
-            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped20_v7_fixed_500k")
-            self.assertEqual(opts["default_defender"], "warning_defender_shaped20_v7_1m")
+            self.assertEqual(opts["default_attacker"], "warning_attacker_shaped20_v15_cont1_league_reward_500k")
+            self.assertEqual(opts["default_defender"], "warning_defender_shaped20_v13_secondary15_500k")
             self.assertEqual(opts["max_units"], {"attacker": 20, "defender": 20})
             self.assertIn("全歼防守方机动单位", opts["rules"])
         finally:

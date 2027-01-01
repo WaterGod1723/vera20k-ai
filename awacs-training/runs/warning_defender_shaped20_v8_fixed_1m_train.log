@@ -1,7 +1,12 @@
-config=configs/defender_shaped20_v8_fixed_1m.yaml hash=0887365afddfd959 policy=transformer steps=1000000 out=/Users/admin/code/python/ai-commander/awacs-training/runs/warning_defender_shaped20_v8_fixed_1m
-[backend=torch] device=cpu dtype=float32 num_envs=256
-/Users/admin/Library/Python/3.9/lib/python/site-packages/torch/nn/modules/transformer.py:392: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
+config=configs\defender_shaped20_v8_fixed_1m.yaml hash=6cf146bc6a65cbf4 policy=transformer steps=1000000 out=E:\code\python\vera20k-ai\awacs-training\runs/warning_defender_shaped20_v8_fixed_1m
+[backend=torch] device=cuda dtype=float32 num_envs=256
+D:\python313\Lib\site-packages\torch\nn\modules\transformer.py:379: UserWarning: enable_nested_tensor is True, but self.use_nested_tensor is False because encoder_layer.norm_first was True
   warnings.warn(
 [torch_trainer] loaded init model: runs/warning_defender_shaped20_v7_1m/model.pt (steps=None)
 [torch_trainer] controlled_team=FRIENDLY opponent=runs/warning_attacker_shaped20_v7_fixed_500k/model.pt deterministic=True directions=True
-[torch iter   1/61] steps= 16384 return= -5.595 win=0.03 eps=558 pi=0.0155 vf=0.3054 ent=14.048 464 samples/s (35.3s)
+[torch iter   1/61] steps= 16384 return= -5.666 win=0.03 eps=537 pi=0.0136 vf=0.3011 ent=13.917 1406 samples/s (11.7s)
+[torch iter  20/61] steps=327680 return= -5.214 win=0.04 eps=528 pi=-0.0011 vf=0.3855 ent=14.618 1410 samples/s (232.5s)
+[torch iter  40/61] steps=655360 return= -4.458 win=0.13 eps=444 pi=-0.0042 vf=0.4453 ent=14.060 1402 samples/s (467.6s)
+[torch iter  60/61] steps=983040 return= -3.948 win=0.19 eps=425 pi=-0.0074 vf=0.4969 ent=14.184 1414 samples/s (695.2s)
+[torch iter  61/61] steps=999424 return= -3.785 win=0.20 eps=419 pi=-0.0063 vf=0.5426 ent=14.349 1414 samples/s (706.6s)
+done: {"iterations": 61, "steps_per_iter": 16384, "total_timesteps": 999424, "elapsed_sec": 706.58, "samples_per_sec": 1414.5, "config_hash": "6cf146bc6a65cbf4"}
