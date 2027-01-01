@@ -22,11 +22,15 @@
   - 游戏内嵌入文件：`vera20k` 仓库 `src/sim/vera_commander/neural_defense_weights.bin`
     - 由该 `model.pt` 的权重按 `src/sim/vera_commander/neural_defense.rs::Model::load` 的固定顺序展开为 276,105 个 little-endian `f32`（1,104,420 字节）；修改模型结构或字段顺序时必须同步更新加载器。
     - 同目录 `neural_defense_probe.bin` 是 PyTorch 参考前向的输入/隐藏状态/期望 logits 探针，测试 `matches_pytorch_reference_probe` 用它校验 Rust 推理与 PyTorch 一致（<1e-3）。
-  - 适配层：`vera20k` 仓库 `src/sim/vera_commander/neural_defense.rs`。游戏实际规则和训练模拟器有差异：预警半径 24 格、防御圈 18 格、接管半径 40 格、追击保持上限 48 格、最多 26 个己方/敌方槽位、`Cost/300` 截断到 `[1,8]` 作为 `value/10` 输入；训练模拟器对应的是 20 单位、`warning_radius=20`、`defend_radius=15`，因此游戏内是定性试验而非逐位复刻。
-- **最终攻击方（目前用于模拟评估/Web 回放，尚未嵌入游戏）**：
+  - 适配层：`vera20k` 仓库 `src/sim/vera_commander/neural_defense.rs`。游戏实际规则和训练模拟器有差异：预警半径 24 格、防御圈 18 格、接管半径 40 格、追击保持上限 48 格、最多 26 个己方/敌方槽位、`Cost/300` 截断到 `[1,8]` 后乘以等级倍率（新兵 ×1/老兵 ×2/精英 ×3）作为 `value/10` 输入；训练模拟器对应的是 20 单位、`warning_radius=20`、`defend_radius=15`，因此游戏内是定性试验而非逐位复刻。
+- **最终攻击方（模拟评估/Web 回放，并已接入游戏）**：
   - `awacs-training/runs/warning_attacker_shaped20_v15_cont1_league_reward_500k/model.pt`
   - 前序基础模型：`awacs-training/runs/warning_attacker_shaped20_v15_league_reward_1m/model.pt`
   - 配置：`configs/attacker_shaped20_v15_league_reward_1m.yaml`、`configs/attacker_shaped20_v15_cont1_league_reward_500k.yaml`；训练引入协调观察（schema v2，己方 19 维/敌方 17 维）、联盟/价值奖励和对手池（防守方 v13 + v12 cont4）。
+  - 游戏内嵌入文件：`vera20k` 仓库 `src/sim/vera_commander/neural_attack_weights.bin`（276,393 个 little-endian `f32`，1,105,572 字节），由同一套加载顺序展开，但特征维度为 19/17（schema v2）；对应 Rust 推理与适配在 `src/sim/vera_commander/neural_attack.rs`，由 AWACS mod 的 `ATTACK_AWACS` 攻击指挥直升机承载，玩家选中直升机后点击地图即可指定攻击中心。
+  - 同目录 `neural_attack_probe.bin` 是攻击模型的 PyTorch 前向参考探针，测试 `neural_attack::tests::matches_pytorch_reference_probe` 校验 Rust 推理与 PyTorch 一致（<1e-3）。
+- **权重导出**：`evaluation/export_neural_weights.py --config <yaml> --model <model.pt> --out-weights <bin> --out-probe <probe>` 按 Rust 加载器的固定顺序展开权重并生成探针；对防守方 v13 加 `--expect-weights` 可验证导出与游戏内现有 `neural_defense_weights.bin` 逐字节一致。修改模型结构或字段顺序时必须同步更新加载器。
+- **游戏内单位价值**：`value = clamp(Cost/300, 1, 8) × 等级倍率`（新兵 ×1、老兵 ×2、精英 ×3），再以 `value/10` 输入防守和攻击模型。
 - **Web 回放默认对局**：`configs/web_rules_20.yaml`，默认 `warning_attacker_shaped20_v15_cont1_league_reward_500k` vs `warning_defender_shaped20_v13_secondary15_500k`；回放服务 `evaluation/replay_web.py`。
 - **命名约定**：`shaped20` = 20 单位版观察/动作布局；`vN` = 主要迭代版本；`contN` = 从上一段权重续训；`runs/warning_*/` 下旧版本大多只是历史归档，中间版本目录可能只留在本机工作区，不应假定都提交过。核心最终资产以本 README 和 `runs/.../summary.json`、`eval_dynamic.json` 为准。
 - **游戏部署**：游戏 exe 由 `feature/neural-defense` 分支 release 构建后复制到游戏目录 `ra2/vera20k.exe`；游戏侧详细行为与测试说明见 `vera20k` 仓库 `docs/en/neural-defense.md`。
